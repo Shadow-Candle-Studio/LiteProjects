@@ -1,4 +1,5 @@
 import { _decorator, Color, Component, Label, Node, tween, Tween, UIOpacity, UITransform, Vec3 } from 'cc';
+import { I18n } from './I18n';
 
 const { ccclass } = _decorator;
 
@@ -30,21 +31,30 @@ export class FailureAnalysisManager extends Component {
         shot: Node | null,
     ): void {
         if (!parent) return;
-        let line = 'Missed! Aim into another coin.';
+        let line = I18n.t('fail_missed');
         if (hitCount >= 2) {
             const side = this._sideHint(shot, foul);
             line = side
-                ? `Hit 2 coins! Avoid the ${side} coin next time!`
-                : 'Hit 2 coins! Only hit one next time!';
+                ? I18n.t('fail_two_coins_side', { side: I18n.t('side_' + side) })
+                : I18n.t('fail_two_coins');
         } else if (hitCount === 0) {
-            line = 'No contact! Pull farther and aim the tip into a coin.';
+            line = I18n.t('fail_no_contact');
         }
         this._spawn(parent, x, y + 48, line);
     }
 
     public explainFall(parent: Node | null, x: number, y: number): void {
-        this._spawn(parent, x, y + 48, 'Coin fell! Keep the shot inside the table.');
+        if (!parent) return;
+        this._spawn(parent, x, y + 48, I18n.t('fail_fell'));
     }
+
+    /** Table half-extents in coinGroup space; hints are clamped inside them. */
+    public setBounds(halfWidth: number, halfHeight: number): void {
+        this._halfW = halfWidth;
+        this._halfH = halfHeight;
+    }
+    private _halfW = 640;
+    private _halfH = 360;
 
     private _sideHint(shot: Node | null, foul: Node | null): string | null {
         if (!shot?.isValid || !foul?.isValid) return null;
@@ -55,14 +65,21 @@ export class FailureAnalysisManager extends Component {
     }
 
     private _spawn(parent: Node, x: number, y: number, text: string): void {
+        const W = 380;
+        const H = 56;
+        // A miss next to a wall used to put half the sentence outside the table/screen.
+        const maxX = Math.max(0, this._halfW - W / 2 - 8);
+        const maxY = Math.max(0, this._halfH - H / 2 - 8);
+        const cx = Math.max(-maxX, Math.min(maxX, x));
+        const cy = Math.max(-maxY, Math.min(maxY, y));
         const node = new Node('FailHint');
         node.layer = parent.layer;
         parent.addChild(node);
         this._hints.push(node);
-        node.setPosition(x, y, 0);
+        node.setPosition(cx, cy, 0);
         node.setScale(0.4, 0.4, 1);
         const ui = node.addComponent(UITransform);
-        ui.setContentSize(420, 56);
+        ui.setContentSize(W, H);
         const label = node.addComponent(Label);
         label.string = text;
         label.fontSize = 22;
@@ -71,6 +88,7 @@ export class FailureAnalysisManager extends Component {
         label.fontFamily = 'Arial';
         label.horizontalAlign = Label.HorizontalAlign.CENTER;
         label.overflow = Label.Overflow.RESIZE_HEIGHT;
+        label.enableWrapText = true;
         label.color = new Color(255, 240, 120, 255);
         label.enableOutline = true;
         label.outlineColor = new Color(0, 0, 0, 230);

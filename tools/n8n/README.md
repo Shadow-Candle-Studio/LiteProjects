@@ -2,6 +2,61 @@
 
 Webhook from the Blockly editor → commits a new meme PNG + JSON into the GitHub CDN (`cdn/`).
 
+---
+
+## Other CoinDuel workflows in this folder
+
+| Workflow | Trigger | What it does |
+|----------|---------|--------------|
+| [`coinduel-art-pipeline.json`](coinduel-art-pipeline.json) | Drive file created in `01_Raw_Upload` | **HITL art production**: cutout → deterministic QA → paper-cut finish → approved/rejected. Sheet-driven. See [ART_PIPELINE.md](ART_PIPELINE.md) and [SHEETS_SETUP.md](../art_pipeline/SHEETS_SETUP.md). |
+| [`coinduel-gdrive-cdn-sync.json`](coinduel-gdrive-cdn-sync.json) | Drive file created | Uploads a texture and upserts `cdn/manifest.json`. See [GDRIVE_CDN_SYNC.md](GDRIVE_CDN_SYNC.md). |
+| [`coinduel-gdrive-cdn-delete.json`](coinduel-gdrive-cdn-delete.json) | Drive file deleted | Removes the texture and its manifest entry. |
+| `coinduel-add-meme.json` | Editor webhook (below) | Adds a meme PNG + JSON to the CDN from the Blockly editor. |
+
+The art pipeline stops at `02_Approved_Assets/` — it does **not** publish to the
+game. To ship an approved asset, drop it into the CDN sync folder, or point
+`coinduel-gdrive-cdn-sync.json` at `02_Approved_Assets`. Keeping production and
+publishing separate means a bad asset can be rejected without touching the CDN.
+
+### Testing the art pipeline without touching n8n
+
+Three layers, cheapest first:
+
+```powershell
+# 1. static: node wiring, references, Drive/Sheets ops, $binary misuse
+python tools/n8n/check-workflow.py
+
+# 2. logic: runs the real Code nodes against mock sheet rows
+node tools/n8n/test-workflow-logic.js
+
+# 3. live: replays the whole chain against a running serve.py
+python tools/art_pipeline/serve.py --port 8787 --token <token>
+node tools/n8n/test-live-chain.js            # or: ?/run URL as argv[1]
+```
+
+`test-live-chain.js` evaluates the **actual expressions stored in the workflow
+file** — including the HTTP node's `jsonBody` and the `Authorization` header — so
+a bad field reference fails here instead of silently rejecting a real upload.
+It covers the happy path, the QA-reject path, bad filenames, unknown assets, and
+a wrong token (26 assertions).
+
+`python tools/art_pipeline/run_tests.py` runs everything and auto-skips the live
+suite when nothing is listening on port 8787.
+
+> **Why the live suite exists.** n8n Cloud offloads binary data to object
+> storage, so `$binary.data.data` is `undefined` there. `JSON.stringify` then
+> **drops** the `image_base64` key, the service answers `400 image_base64 is
+> required`, and because the HTTP node sets `neverError: true` the run looks
+> green while the asset quietly lands in `99_Rejected`. The conversion node
+> `Raw to Base64` (`getBinaryDataBuffer`) exists to prevent exactly that, and
+> both `check-workflow.py` and the live suite fail if `$binary` reappears.
+
+---
+
+---
+
+## Add Meme Pic
+
 ## 1. n8n Cloud
 
 1. Open [n8n Cloud](https://app.n8n.cloud/) → **Workflows** → **…** → **Import from File**.

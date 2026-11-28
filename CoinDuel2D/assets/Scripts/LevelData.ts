@@ -48,7 +48,15 @@ export interface LevelBombData {
 }
 
 /** 关卡条目：通过 type 字段区分硬币/障碍物/陷阱/炸弹硬币 */
-export type LevelItemData = LevelCoinData | LevelBlockData | LevelMudData | LevelBombData;
+export type LevelItemData = LevelCoinData | LevelBlockData | LevelMudData | LevelBombData | LevelDecoyData;
+
+/** Fake coin: a hard shot passes through it (no hit); a gentle one hits it normally. */
+export interface LevelDecoyData {
+    type: 'decoy';
+    x: number;
+    y: number;
+    radius?: number;
+}
 
 export interface LevelData {
     id: number;

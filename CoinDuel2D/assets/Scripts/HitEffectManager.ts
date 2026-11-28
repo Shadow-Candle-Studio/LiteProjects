@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, Prefab, instantiate, Camera, Sprite, SpriteFrame, RenderTexture, UITransform, Animation, Color, tween, RigidBody2D, ERigidBody2DType, ParticleSystem2D } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, Prefab, instantiate, Camera, Sprite, SpriteFrame, RenderTexture, UITransform, Animation, Color, tween, Tween, RigidBody2D, ERigidBody2DType, ParticleSystem2D } from 'cc';
 import { GameLogic } from './GameLogic';
 import { CoinController } from './CoinController';
 import { EffectGoHelper } from './EffectGoHelper';
@@ -29,8 +29,9 @@ export class HitEffectManager extends Component {
     @property({ tooltip: "发射时播放蓄力完毕特效（effect_launch）" })
     public enableLaunchEffect: boolean = true;
 
-    @property({ tooltip: "发射后进入慢动作" })
-    public enableSlowMotion: boolean = true;
+    /** Off by default: slow-mo is reserved for Perfect clears so it stays special. */
+    @property({ tooltip: "发射后进入慢动作（建議關閉：慢動作只留給 Perfect）" })
+    public enableSlowMotion: boolean = false;
 
     @property({ tooltip: "发射后主镜头追踪发射硬币" })
     public enableLaunchTracking: boolean = true;
@@ -70,8 +71,18 @@ export class HitEffectManager extends Component {
     public launchAnimSpeed: number = 1;
 
     // ── 击中暂停 ──
-    @property({ tooltip: "击中暂停时长（秒）" })
+    /** Legacy fixed pause. Ignored when impact strength is known (see hitStopMinMs/MaxMs). */
+    @property({ tooltip: "击中暂停时长（秒，舊版固定值；有撞擊力度時改用下方 ms 區間）" })
     public hitPauseDuration: number = 0.01;
+
+    @property({ tooltip: "硬撞判定：相對速度 / 滿力速度 ≥ 此值才 hit-stop + 衝擊環 (0..1)" })
+    public hardHitThreshold: number = 0.55;
+
+    @property({ tooltip: "硬撞 hit-stop 最短 (ms)" })
+    public hitStopMinMs: number = 30;
+
+    @property({ tooltip: "硬撞 hit-stop 最長 (ms)，滿力時" })
+    public hitStopMaxMs: number = 50;
 
     // ── 击中粒子 ──
     @property({ type: Prefab, tooltip: "击中飞溅粒子预制体（particle_hit）" })
@@ -237,11 +248,14 @@ export class HitEffectManager extends Component {
     }
 
     /** 首次击中时调用，触发击中阶段特效 */
-    public onHit(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic): void {
+    public onHit(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic, strength = -1): void {
         if (this.isHitPausing) return;
 
-        if (this.enableHitPause) {
-            this._doHitPause(hitPos, hitCoin, shotCoin, gl);
+        // strength < 0 = caller did not measure it: keep the legacy fixed pause.
+        const known = strength >= 0;
+        const hard = known && strength >= this.hardHitThreshold;
+        if (this.enableHitPause && (!known || hard)) {
+            this._doHitPause(hitPos, hitCoin, shotCoin, gl, known ? this.hitStopSeconds(strength) : this.hitPauseDuration);
         } else {
             // 无暂停，直接触发其他特效
             const dir = this._calcShakeDir(hitCoin, shotCoin);
@@ -324,6 +338,13 @@ export class HitEffectManager extends Component {
     }
 
     public cancelFoulReplay(): void {
+        const flashed = this._foulSprite;
+        if (flashed?.isValid) {
+            Tween.stopAllByTarget(flashed);
+            if (this._foulBase) flashed.color = this._foulBase;
+        }
+        this._foulSprite = null;
+        this._foulBase = null;
         if (!this._foulActive) return;
         this.unschedule(this._endFoulSlow);
         this.unschedule(this._finishFoulReplay);
@@ -345,10 +366,15 @@ export class HitEffectManager extends Component {
         done?.();
     };
 
+    private _foulSprite: Sprite | null = null;
+    private _foulBase: Color | null = null;
+
     private _flashFoulCoin(coin: Node | null): void {
         const sprite = coin?.isValid ? CoinController.getCoinSprite(coin) : null;
         if (!sprite) return;
         const base = sprite.color.clone();
+        this._foulSprite = sprite;
+        this._foulBase = base;
         tween(sprite)
             .to(0.12, { color: new Color(255, 30, 30, 255) })
             .to(0.12, { color: new Color(255, 255, 255, 255) })
@@ -567,33 +593,60 @@ export class HitEffectManager extends Component {
     //  击中阶段特效
     // ══════════════════════════════════════════
 
+    /** Hit-stop length for a hard hit: lerp min..max ms over threshold..1. */
+    public hitStopSeconds(strength: number): number {
+        const span = Math.max(0.001, 1 - this.hardHitThreshold);
+        const k = Math.max(0, Math.min(1, (strength - this.hardHitThreshold) / span));
+        return (this.hitStopMinMs + (this.hitStopMaxMs - this.hitStopMinMs) * k) / 1000;
+    }
+
     /** 击中停顿 + 连锁特效 */
-    private _doHitPause(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic): void {
+    private _doHitPause(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic, pause: number): void {
         this.isHitPausing = true;
+        const dir = this._calcShakeDir(hitCoin, shotCoin);
 
         // 先播放撞击效果（按冲击方向旋转）
         if (this.enableHitParticle && this.hitParticlePrefab) {
-            this._spawnParticle(hitPos, this._calcShakeDir(hitCoin, shotCoin), gl);
+            this._spawnParticle(hitPos, dir, gl);
         }
 
         // 再暂停物理
         gl.setGameSpeed(0);
 
         if (this.enableHitShake) {
-            this._startShake(this.hitPauseDuration, this._calcShakeDir(hitCoin, shotCoin));
+            // Shake outlives the freeze a little so the release reads as recoil.
+            this._startShake(Math.max(0.1, pause * 2.5), dir);
         }
         if (this.enableHitSubCamera) {
             this._showSubCamera(hitPos);
         }
 
-        this.scheduleOnce(() => {
-            this.isHitPausing = false;
-            gl.restoreSpeed();
+        this.unschedule(this._endHitPause);
+        this._pauseTarget = { hitCoin, gl };
+        this.scheduleOnce(this._endHitPause, pause);
+    }
 
-            if (this.enableHitTracking) {
-                this._startTrackHitCoin(hitCoin);
-            }
-        }, this.hitPauseDuration);
+    private _pauseTarget: { hitCoin: Node; gl: GameLogic } | null = null;
+
+    /** Named so it can be unscheduled (rewind / round reset must not resume a stale pause). */
+    private _endHitPause = (): void => {
+        const t = this._pauseTarget;
+        this._pauseTarget = null;
+        this.isHitPausing = false;
+        if (!t) return;
+        t.gl.restoreSpeed();
+        if (this.enableHitTracking && t.hitCoin.isValid) {
+            this._startTrackHitCoin(t.hitCoin);
+        }
+    };
+
+    /** Cancel a pending hit-stop and drop shake (call on rewind / new round). */
+    public cancelHitStop(): void {
+        this.unschedule(this._endHitPause);
+        if (this._pauseTarget) this._pauseTarget.gl.restoreSpeed();
+        this._pauseTarget = null;
+        this.isHitPausing = false;
+        this.isShaking = false;
     }
 
     /** 生成飞溅粒子（按冲击方向旋转，默认朝上） */

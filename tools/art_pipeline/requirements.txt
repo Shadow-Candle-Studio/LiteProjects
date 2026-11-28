@@ -1,0 +1,19 @@
+# CoinDuel art pipeline — runtime dependencies.
+#
+# Deliberately minimal: Pillow + numpy only. The cutout uses a border flood
+# fill plus alpha thresholding rather than rembg, so there is no ~170MB ONNX
+# model to download and no model version to pin. That matters because this
+# runs inside an n8n-triggered service on a box you do not want to babysit.
+#
+#   pip install -r tools/art_pipeline/requirements.txt
+
+pillow>=10.0
+numpy>=1.24
+
+# --- Optional -------------------------------------------------------------
+# rembg gives a better cutout on photographic or softly-shaded input, at the
+# cost of a large model download. The stock flat-pastel pipeline does not need
+# it and performs better on hard-edged cartoon art; enable only if you start
+# generating soft/gradient subjects.
+#
+# rembg>=2.0

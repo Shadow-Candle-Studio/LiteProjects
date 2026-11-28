@@ -1,4 +1,4 @@
-import { _decorator, Button, Color, Label, Node, Sprite, Component, tween, Vec3 } from 'cc';
+import { _decorator, Button, Color, Label, Node, Sprite, Component, tween, Vec3, UITransform } from 'cc';
 import { LevelState } from '../LevelData';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
 import { CAMPAIGN_STAGES } from '../Campaign/CampaignConfig';
@@ -79,6 +79,15 @@ export class UIStageItem extends Component {
         }
         if (!this.nodePassed) {
             this.nodePassed = this.node.getChildByName('Passed');
+        }
+        // The prefab centres the check mark where the runtime star row is drawn, so the
+        // stars printed over it. Park it as a small badge in the top-right corner.
+        if (this.nodePassed) {
+            const t = this.node.getComponent(UITransform);
+            const w = t?.width ?? 128;
+            const h = t?.height ?? 128;
+            this.nodePassed.setPosition(w * 0.32, h * 0.30, 0);
+            this.nodePassed.setScale(0.55, 0.55, 1);
         }
         if (!this.labelName) {
             this.labelName = this.node.getChildByName('Name')?.getComponent(Label) ?? null;

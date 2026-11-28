@@ -1,5 +1,6 @@
 import { _decorator, Button, Component, Label, Node } from 'cc';
 import { I18n } from '../I18n';
+import { UITweens } from './UITweens';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIMessageBox')
@@ -29,6 +30,7 @@ export class UIMessageBox extends Component {
             this.lableContent.string = content;
         }
         this.node.active = true;
+        UITweens.panelIn(this.node);
         this._onCloseCallback = OnClose;
     }
 

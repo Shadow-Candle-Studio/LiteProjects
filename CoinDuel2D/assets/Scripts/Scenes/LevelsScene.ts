@@ -7,6 +7,9 @@ import { SoundManager } from '../SoundManager';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
 import { CdnLevelSource } from '../Campaign/CdnLevelSource';
 import { AssetSyncManager } from '../Meme/AssetSyncManager';
+import { UITweens } from '../UI/UITweens';
+import { GameMode, GameScene } from './GameScene';
+import { ScreenFit } from '../UI/ScreenFit';
 const { ccclass, property } = _decorator;
 
 /**
@@ -49,17 +52,25 @@ export class LevelsScene extends Component {
     private _built = false;
     private _sync: AssetSyncManager | null = null;
 
+    /** A stage fetch is in flight; extra taps must not start a second load. */
+    private _loadingStage = false;
+
     private _loadLevelAndGo(levelFile: string, index: number): void {
+        if (this._loadingStage || UITweens.isNavigating) return;
         // Campaign stages: unlock rule comes from saved stars, not raw index.
         const stageId = index + 1;
         if (!CampaignProgress.isUnlocked(stageId)) {
             return;
         }
+        this._loadingStage = true;
+        UITweens.squashStretch(this._items[index]);
 
         const go = (levelData: LevelData) => {
+            if (!this.node?.isValid) return;
             LevelManager.setLevelList(this._levelFiles, index);
             LevelManager.setCurrent(levelData);
-            director.loadScene('game');
+            GameScene.mode = GameMode.Level;
+            UITweens.coinWipe(this.node, () => director.loadScene('game'));
         };
 
         // CDN wins when the web editor has saved this stage (no rebuild needed).
@@ -70,8 +81,9 @@ export class LevelsScene extends Component {
             }
             const path = LevelManager.toDataPath(levelFile);
             DataProvider.loadJson(path, (err, data) => {
-                if (err) {
+                if (err || !data) {
                     console.error(`Failed to load ${path}:`, err);
+                    this._loadingStage = false;
                     return;
                 }
                 go(data as LevelData);
@@ -80,9 +92,12 @@ export class LevelsScene extends Component {
     }
 
     onLoad(): void {
+        ScreenFit.install();
         if (this.backButton?.node) {
             this.backButton.node.on(Button.EventType.CLICK, () => {
-                director.loadScene('main');
+                if (UITweens.isNavigating) return;
+                UITweens.squashStretch(this.backButton.node);
+                UITweens.coinWipe(this.node, () => director.loadScene('main'));
             });
         }
     }
@@ -192,6 +207,8 @@ export class LevelsScene extends Component {
 
             this._items.push(btn);
         }
+        UITweens.tuneButtons(this.levelsContainer);
+        if (this.backButton?.node) UITweens.tuneButtons(this.backButton.node);
 
         // Scroll content must grow to fit the new rows.
         const contentTransform = this.levelsContainer.getComponent(UITransform);

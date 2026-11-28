@@ -74,10 +74,10 @@ cdn/
 Game default (`CdnConfig.DEFAULT_CDN_MANIFEST_URL`):
 
 ```text
-https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/manifest.json
+https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@main/cdn/manifest.json
 ```
 
-After merging `behavior-scratch` → `main`, switch `@behavior-scratch` to `@main`.
+After merging `main` → `main`, switch `@main` to `@main`.
 
 Legacy shipstatic (optional claim): https://fractal-flow-va9gm22.shipstatic.com/manifest.json
 

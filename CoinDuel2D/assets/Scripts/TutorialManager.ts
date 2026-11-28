@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, tween, Tween, Button, RigidBody2D } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, tween, Tween, Button, RigidBody2D, Label, Camera, Canvas, UITransform } from 'cc';
 import { GameLogic } from './GameLogic';
 import { UIManager } from './UIManager';
 import { CoinController } from './CoinController';
@@ -91,7 +91,52 @@ export class TutorialManager extends Component {
     private _isClickNodeShowing: boolean = false;
     public isDragging: boolean = false;
     /** 游戏已结束（失败/胜利弹窗显示中），抑制闲置提示 */
-    public gameOver: boolean = false;
+    public get gameOver(): boolean {
+        return this._gameOver;
+    }
+    /** Ending the round also hides a hint already on screen (it used to linger over the result panel). */
+    public set gameOver(value: boolean) {
+        this._gameOver = value;
+        if (value) this._hideClickNode();
+    }
+    private _gameOver = false;
+
+    // ── board -> UI mapping ──
+    // The hand and target arrows live on the UI canvas but point at coins on the
+    // world canvas. Copying coin.position across only lined up when the world camera
+    // showed exactly 1280x720 at rest; any other zoom or aspect put the hand off target.
+
+    /** coinGroup-local point -> local point in `uiNode`'s parent space. */
+    private _boardToUI(local: Vec3, uiNode: Node): Vec3 {
+        const cam = this.gameLogic?.mainCamera;
+        const group = this.gameLogic?.coinGroup;
+        const parent = uiNode.parent;
+        const uiCam = this._uiCamera(uiNode);
+        if (!cam || !group?.isValid || !parent || !uiCam) return new Vec3(local.x, local.y, 0);
+        const world = new Vec3();
+        Vec3.transformMat4(world, local, group.worldMatrix);
+        const screenPt = cam.worldToScreen(world, new Vec3());
+        const uiWorld = uiCam.screenToWorld(screenPt, new Vec3());
+        const out = parent.getComponent(UITransform)?.convertToNodeSpaceAR(uiWorld) ?? uiWorld;
+        out.z = 0;
+        return out;
+    }
+
+    /** UI units per board unit (board radius -> arrow radius). */
+    private _boardScaleToUI(uiNode: Node): number {
+        const cam = this.gameLogic?.mainCamera;
+        const uiCam = this._uiCamera(uiNode);
+        if (!cam || !uiCam || cam.orthoHeight <= 0) return 1;
+        return uiCam.orthoHeight / cam.orthoHeight;
+    }
+
+    private _uiCamera(node: Node): Camera | null {
+        for (let p: Node | null = node.parent; p; p = p.parent) {
+            const canvas = p.getComponent(Canvas);
+            if (canvas) return canvas.cameraComponent;
+        }
+        return null;
+    }
 
     // ── 教程生命周期 ──
 
@@ -141,10 +186,12 @@ export class TutorialManager extends Component {
         this._showSkipButton();
         this._snapshotPositions();
         this._beginCurrentStep();
+        this.onLayoutChanged?.();
     }
 
     /** 跳过教程 */
     public skipTutorial(): void {
+        const wasActive = this._active;
         this._active = false;
         this.unscheduleAllCallbacks();
         this._hideGestureHint();
@@ -152,6 +199,18 @@ export class TutorialManager extends Component {
         this._hideHint();
         this._hideSkipButton();
         this._clearCoinHighlight();
+        if (wasActive) this.onLayoutChanged?.();
+    }
+
+    /** Tutorial chrome (hint banner, Skip button) appeared/disappeared; GameScene refits the camera. */
+    public onLayoutChanged: (() => void) | null = null;
+
+    /** Tutorial-only UI the board must stay clear of while the tutorial runs. */
+    public get layoutNodes(): { top: Node | null; bottom: Node | null } {
+        return {
+            top: this._active ? this.uiTips?.node ?? null : null,
+            bottom: this._active ? this.btnSkip?.node ?? null : null,
+        };
     }
 
     /** 教程是否激活 */
@@ -333,8 +392,8 @@ export class TutorialManager extends Component {
         const indicator = this.uiManager?.targetIndicator;
         if (indicator) {
             if (step.radius > 0) {
-                indicator.node.setPosition(step.x, step.y, 0);
-                indicator.open(step.radius);
+                indicator.node.setPosition(this._boardToUI(new Vec3(step.x, step.y, 0), indicator.node));
+                indicator.open(step.radius * this._boardScaleToUI(indicator.node));
             } else {
                 indicator.close();
             }
@@ -391,12 +450,10 @@ export class TutorialManager extends Component {
         Vec3.subtract(dir, sourceCoin.position, targetCoin.position);
         dir.normalize();
 
-        const startPos = new Vec3(sourceCoin.position.x, sourceCoin.position.y, 0);
-        const endPos = new Vec3(
-            startPos.x + dir.x * 80,
-            startPos.y + dir.y * 80,
-            0,
-        );
+        const boardStart = new Vec3(sourceCoin.position.x, sourceCoin.position.y, 0);
+        const boardEnd = new Vec3(boardStart.x + dir.x * 80, boardStart.y + dir.y * 80, 0);
+        const startPos = this._boardToUI(boardStart, clickNode);
+        const endPos = this._boardToUI(boardEnd, clickNode);
 
         clickNode.setPosition(startPos);
         clickNode.active = true;
@@ -432,8 +489,8 @@ export class TutorialManager extends Component {
             console.warn('[Tutorial] targetIndicator 未绑定，无法显示箭头');
             return;
         }
-        indicator.node.setPosition(targetCoin.position);
-        indicator.open(this.gameLogic?.coinRadius ?? 32);
+        indicator.node.setPosition(this._boardToUI(targetCoin.position, indicator.node));
+        indicator.open((this.gameLogic?.coinRadius ?? 32) * this._boardScaleToUI(indicator.node));
         console.log('[Tutorial] indicator ->', targetCoin.name, '@', targetCoin.position.x, targetCoin.position.y);
     }
 
@@ -523,9 +580,15 @@ export class TutorialManager extends Component {
 
     /** 显示跳过按钮 */
     private _showSkipButton(): void {
-        if (this.btnSkip) {
-            this.btnSkip.node.active = true;
-        }
+        if (!this.btnSkip) return;
+        // The label text was baked into game.scene as 「跳过教程」, so it stayed
+        // Chinese in every language. Set it from i18n each time the button is
+        // shown, which also picks up a runtime language switch.
+        const label = this.btnSkip.node.getComponentInChildren(Label);
+        if (label) label.string = I18n.t('tutorial_skip');
+        this.btnSkip.node.active = true;
+        // Skip sits on the bottom wall, right where the Streak/Best strip is drawn.
+        this._setBoardStatsVisible(false);
     }
 
     /** 隐藏跳过按钮 */
@@ -533,6 +596,12 @@ export class TutorialManager extends Component {
         if (this.btnSkip) {
             this.btnSkip.node.active = false;
         }
+        this._setBoardStatsVisible(true);
+    }
+
+    private _setBoardStatsVisible(visible: boolean): void {
+        const stats = this.gameLogic?.coinGroup?.getChildByName('WorldStats');
+        if (stats?.isValid) stats.active = visible;
     }
 
     // ── 闲置提示（从 GameLogic 移入）──
@@ -585,12 +654,10 @@ export class TutorialManager extends Component {
         }
 
         const { source, direction } = hint;
-        const startPos = new Vec3(source.position.x, source.position.y, 0);
-        const endPos = new Vec3(
-            startPos.x + direction.x * 80,
-            startPos.y + direction.y * 80,
-            0,
-        );
+        const boardStart = new Vec3(source.position.x, source.position.y, 0);
+        const boardEnd = new Vec3(boardStart.x + direction.x * 80, boardStart.y + direction.y * 80, 0);
+        const startPos = this._boardToUI(boardStart, clickNode);
+        const endPos = this._boardToUI(boardEnd, clickNode);
 
         clickNode.setPosition(startPos);
         clickNode.active = true;

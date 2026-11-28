@@ -196,6 +196,12 @@ export class CoinController extends Component {
     }
 
     private _allowedOperation: boolean = false;
+
+    /**
+     * Level JSON `canshot: false`: this coin may not take the OPENING shot.
+     * GameLogic honours it until the first successful shot, then clears it.
+     */
+    public openingLocked: boolean = false;
     private _rigidBody: RigidBody2D | null = null;
     private _isDragging: boolean = false;
     private _dragStartPos: Vec2 = new Vec2();
@@ -376,6 +382,10 @@ export class CoinController extends Component {
         }
         this.node.off(Node.EventType.TOUCH_START, this._onPointerDown, this);
         this._unregisterGlobalEvents();
+        // The arrow lives in coinGroup, not under this coin, so it is not destroyed with it.
+        if (this._dragArrowNode?.isValid) this._dragArrowNode.destroy();
+        this._dragArrowNode = null;
+        this._dragArrowSprite = null;
     }
 
     /** 是否真的还有实例处在拖拽状态（用于校验静态锁）。 */

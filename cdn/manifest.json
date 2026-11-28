@@ -1,12 +1,12 @@
 {
-  "version": 20,
+  "version": 21,
   "baseUrl": "",
   "memeConfig": "memes/index.json",
   "levelConfig": "levels/demo_behavior.json",
   "items": [
     {
       "filename": "memes/index.json",
-      "hash": "n8n-bomb-mwbdubk3",
+      "hash": "meme-maodie_cat_01-demo-v1",
       "kind": "meme"
     },
     {
@@ -58,19 +58,19 @@
       "filename": "textures/meme_04.png",
       "hash": "gdrive-meme_04-mw8xc35a",
       "kind": "texture",
-      "url": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/meme_04.png"
+      "url": "https://cdn.jsdelivr.net/gh/Shadow-Candle-Studio/LiteProjects@main/cdn/textures/meme_04.png"
     },
     {
       "filename": "textures/meme_05.png",
       "hash": "gdrive-meme_05-mw8z9k3d",
       "kind": "texture",
-      "url": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/meme_05.png"
+      "url": "https://cdn.jsdelivr.net/gh/Shadow-Candle-Studio/LiteProjects@main/cdn/textures/meme_05.png"
     },
     {
       "filename": "textures/meme_03.png",
       "hash": "gdrive-meme_03-mw8z9k3d",
       "kind": "texture",
-      "url": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/meme_03.png"
+      "url": "https://cdn.jsdelivr.net/gh/Shadow-Candle-Studio/LiteProjects@main/cdn/textures/meme_03.png"
     },
     {
       "filename": "memes/doge.json",
@@ -196,7 +196,7 @@
       "filename": "textures/arm.png",
       "hash": "gdrive-arm-mwbdbikj",
       "kind": "texture",
-      "url": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/arm.png"
+      "url": "https://cdn.jsdelivr.net/gh/Shadow-Candle-Studio/LiteProjects@main/cdn/textures/arm.png"
     },
     {
       "filename": "memes/blocker.json",
@@ -232,6 +232,16 @@
       "filename": "levels/levels.json",
       "hash": "level-levels-v1",
       "kind": "level"
+    },
+    {
+      "filename": "textures/maodie_cat_01.png",
+      "hash": "meme-maodie_cat_01-demo-v1",
+      "kind": "texture"
+    },
+    {
+      "filename": "memes/maodie_cat_01.json",
+      "hash": "meme-maodie_cat_01-demo-v1",
+      "kind": "meme"
     }
   ]
 }

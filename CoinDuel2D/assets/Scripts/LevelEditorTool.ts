@@ -713,6 +713,11 @@ export class LevelEditorTool extends Component {
     }
 
     private _spawnFromLevelItem(item: LevelItemData): void {
+        // The in-scene editor has no decoy brush yet; decoys are authored in JSON.
+        if (item.type === 'decoy') {
+            console.warn('[LevelEditor] decoy items are not editable here; kept in JSON only');
+            return;
+        }
         let brush = 1;
         const emptySkin = { skinKey: '', skinUrl: '' };
         let mark: PlaceMark = {

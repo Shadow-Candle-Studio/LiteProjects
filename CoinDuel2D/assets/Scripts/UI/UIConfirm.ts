@@ -1,5 +1,6 @@
 import { _decorator, Button, Component, Label, Node } from 'cc';
 import { I18n } from '../I18n';
+import { UITweens } from './UITweens';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIConfirm')
@@ -17,19 +18,16 @@ export class UIConfirm extends Component {
         // 翻译按钮文字
         this._translateButtons();
 
-        this.btnOk.node.on(Button.EventType.CLICK, () => {
-            
-            if (this._onResultCallback) {
-                this._onResultCallback(true);
-            }
+        // Clear the callback before invoking it so a double tap cannot fire it twice.
+        this.btnOk?.node.on(Button.EventType.CLICK, () => {
+            const cb = this._onResultCallback;
             this.close();
+            cb?.(true);
         }, this);
-        this.btnCancel.node.on(Button.EventType.CLICK, () => {
-            
-            if (this._onResultCallback) {
-                this._onResultCallback(false);
-            }
+        this.btnCancel?.node.on(Button.EventType.CLICK, () => {
+            const cb = this._onResultCallback;
             this.close();
+            cb?.(false);
         }, this);
     }
 
@@ -38,6 +36,10 @@ export class UIConfirm extends Component {
             this.lableContent.string = content;
         }
         this.node.active = true;
+        const parent = this.node.parent;
+        if (parent) this.node.setSiblingIndex(parent.children.length - 1);
+        UITweens.showDim(this.node, 130);
+        UITweens.panelIn(this.node.getChildByName('Board') ?? this.node);
         this._onResultCallback = OnResult;
     }
 

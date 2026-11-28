@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, Color, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, Color, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, view } from 'cc';
 import { Bomb } from './Effects/Bomb';
 import { BombCoinMarker } from './BombCoinMarker';
 import { MudController } from './Effects/MudController';
@@ -20,6 +20,7 @@ import { WorldStatsDisplay } from './WorldStatsDisplay';
 import { FakeCoinDecoy } from './FakeCoinDecoy';
 import { GameLogicInterpreter, ModRuntimeHost } from './Mod/GameLogicInterpreter';
 import { TableController } from './TableController';
+import { JuiceKit } from './UI/JuiceKit';
 const { ccclass, property } = _decorator;
 
 enum GamePhase {
@@ -363,19 +364,48 @@ export class GameLogic extends Component {
     /** 連續成功次數。失敗或開新關時歸零。 */
     private _combo = 0;
     private static readonly _COMBO_MULTIPLIERS = [1, 1.5, 2];
+
+    /** 目前連擊數（唯讀）。供 Juice／成就等外部系統判斷連擊檔位。 */
+    public get comboCount(): number {
+        return this._combo;
+    }
+
+    /** 連擊倍率的上限檔數（最後一檔的倍率）。 */
+    public static get maxComboMultiplier(): number {
+        return GameLogic._COMBO_MULTIPLIERS[GameLogic._COMBO_MULTIPLIERS.length - 1];
+    }
     public onCoinsLeft: ((count: number) => void) | null = null;
     private _coinsLeftShown = -1;
     public onGameOver: ((duration: number) => void) | null = null;
     public onScoreUpdate: ((score: number, multiplier: number) => void) | null = null;
     public onGameWin: ((duration: number) => void) | null = null;
 
+    /**
+     * 附加掛鉤：硬幣發射時觸發。與 onGameWin 等既有回呼並存，互不覆寫。
+     *
+     * 註：JuiceFeedbackController 目前「不」使用這個掛鉤 —— 發射音效已由
+     * _doLaunch 播放 CoinController.shotSfxClip，再播一次會重疊。保留給
+     * 需要 per-meme 發射音的場合（例如之後想做發射語音）。
+     */
+    public onShotLaunch: ((coin: Node) => void) | null = null;
+
+    /** 附加掛鉤：本次發射的第一次碰撞（Juice 層用來觸發 ability 音效）。 */
+    public onShotFirstHit: ((hitCoin: Node, pos: Vec3) => void) | null = null;
+
     /** 当前活跃的弹射硬币（用于碰撞检测） */
     public get activeShotCoin(): Node | null {
         return this._activeShotCoin;
     }
 
+    /** Bumped on new level / rewind / end so delayed callbacks from an older round become no-ops. */
+    private _roundEpoch = 0;
+    /** Win/lose already reported for this level; blocks double rewards (mod declareWin + normal settle). */
+    private _roundEnded = false;
+
     /** 新的一關開始。分數與過關時間都從這一關起算。 */
     public beginLevel(): void {
+        this._roundEpoch++;
+        this._roundEnded = false;
         this.score = 0;
         this._combo = 0;
         this._coinsLeftShown = -1;
@@ -384,7 +414,11 @@ export class GameLogic extends Component {
         this._awaitingTapRestart = false;
         this._rhythmPitch = 1;
         this._disarmTapRestart();
+        // Clean slate between rounds/modes: no stray rings, captions or pending hit-stop.
+        JuiceKit.clearFx();
+        this.hitEffectManager?.cancelHitStop();
         this._ensureManagers();
+        this._failHints?.setBounds(this.tableWidth / 2 - this.wallThickness, this.tableHeight / 2 - this.wallThickness);
         this._run?.beginRun(this.aimLineFactor);
         this._worldStats?.resetBest();
         this._worldStats?.ensure(this.coinGroup, this.tableHeight);
@@ -410,6 +444,8 @@ export class GameLogic extends Component {
         const index = Math.min(this._combo, caps.length - 1);
         const multiplier = caps[index];
         this._combo++;
+        // Next clean hit sounds one scale step higher.
+        this._rhythmPitch = JuiceKit.comboPitch(this._combo);
         this.score += multiplier;
         this.onScoreUpdate?.(this.score, multiplier);
         this._worldStats?.sync(this._combo, this.countCoins());
@@ -519,10 +555,12 @@ export class GameLogic extends Component {
         if (camNode) {
             this._mainCameraNode = camNode;
             this._originalCamPos.set(camNode.position);
+            this._baseCamPos.set(camNode.position);
             this._mainCameraComp = camNode.getComponent(Camera);
             if (this._mainCameraComp) {
                 this._defaultOrthoHeight = this._mainCameraComp.orthoHeight;
             }
+            this.fitCameraToTable(this._hudReserve);
         }
 
         // 注册全局碰撞回调
@@ -539,9 +577,21 @@ export class GameLogic extends Component {
 
     protected onDestroy(): void {
         this._disarmTapRestart();
-        if (PhysicsSystem2D.instance) {
-            PhysicsSystem2D.instance.off(Contact2DType.BEGIN_CONTACT, this._onBeginContact, this);
+        this.unscheduleAllCallbacks();
+        JuiceKit.clearFx();
+        this._roundEpoch++;
+        const physics = PhysicsSystem2D.instance;
+        if (physics) {
+            physics.off(Contact2DType.BEGIN_CONTACT, this._onBeginContact, this);
+            // PhysicsSystem2D is a global singleton: a scene change during rewind,
+            // hit-pause (speed 0) or Perfect slow-mo would otherwise leak into the next mode.
+            physics.enable = true;
+            physics.fixedTimeStep = 1 / 60;
+            physics.resetAccumulator(0);
         }
+        this._isSlowMotion = false;
+        this._rewindFrom = [];
+        this._shotSnapshot = [];
         //input.off(Input.EventType.MOUSE_DOWN, this._onTestClick, this);
     }
 
@@ -604,12 +654,14 @@ export class GameLogic extends Component {
             (nodeA.position.y + nodeB.position.y) / 2,
             0,
         );
+        const strength = this._impactStrength(this._activeShotCoin, otherNode);
         if (this.coinHitCount === 0) {
-            this.hitEffectManager?.onHit(hitPos, otherNode, this._activeShotCoin, this);
+            this.hitEffectManager?.onHit(hitPos, otherNode, this._activeShotCoin, this, strength);
+            this.onShotFirstHit?.(otherNode, hitPos);
         } else {
             this._restoreSpeed();
         }
-        this._impactJuice(otherNode, this._activeShotCoin);
+        this._impactJuice(otherNode, this._activeShotCoin, hitPos, strength);
 
         // 被打击硬币切换被打击贴图 + 連鎖節奏音（每下 +0.08）
         hitCtrl.showHit();
@@ -634,6 +686,42 @@ export class GameLogic extends Component {
     }
 
     // ── 供 HitEffectManager 调用的公开桥接方法 ──
+
+    /**
+     * 公開：在指定位置觸發爆炸（徑向推力 + 洗牌）。
+     *
+     * Behavior 層（Behaviors/BombBehavior）與 meme ability 需要這個入口，
+     * 而 _explode / Bomb.applyExplosionAt 都是私有實作。
+     */
+    public explodeAt(pos: Vec3, radius: number, force: number): void {
+        const r = radius > 0 ? radius : this.bombPushRadius;
+        const f = force > 0 ? force : this.bombPushForce;
+        Bomb.applyExplosionAt(pos, {
+            pushRadius: r,
+            pushForce: f,
+            coinGroup: this.coinGroup,
+            props: this._props,
+            muds: this._muds,
+            mudPushFactor: this.bombMudPushFactor,
+            tableWidth: this.tableWidth,
+            tableHeight: this.tableHeight,
+            wallThickness: this.wallThickness,
+        });
+        SoundManager.instance?.playExplosion();
+    }
+
+    /** 公開：延遲若干秒後判定失敗（BombBehavior 爆炸後的懲罰）。 */
+    public requestGameOver(delaySeconds: number): void {
+        const delay = Math.max(0, delaySeconds);
+        if (delay <= 0) {
+            this._handleGameOver();
+            return;
+        }
+        const epoch = this._roundEpoch;
+        this.scheduleOnce(() => {
+            if (epoch === this._roundEpoch) this._handleGameOver();
+        }, delay);
+    }
 
     /** 设置物理速度（公开桥接） */
     public setGameSpeed(speed: number): void {
@@ -954,6 +1042,68 @@ export class GameLogic extends Component {
                     this.processResult();
                 }
             }
+        }
+    }
+
+    /** Camera position before the HUD offset; fitCameraToTable offsets from this. */
+    private _baseCamPos: Vec3 = new Vec3();
+    /** Fraction of screen height covered by the top HUD (set by GameScene). */
+    private _hudReserve = 0;
+    /** Fraction of screen height covered by bottom UI (tutorial Skip button). */
+    private _hudReserveBottom = 0;
+
+    /** World camera, for mapping board positions into UI space (tutorial hand, indicators). */
+    public get mainCamera(): Camera | null {
+        return this._mainCameraComp;
+    }
+
+    /**
+     * Fit the whole table (walls + gaps included) for the current aspect ratio.
+     *
+     * The rest zoom used to be whatever orthoHeight the world Canvas had when the
+     * scene loaded, so it depended on the window shape: wide phones cropped the top
+     * and bottom walls (coins and gaps off-screen), narrow windows cropped the sides,
+     * and rotating/resizing never refit. The camera is also lifted just enough that
+     * no coin sits under the top HUD buttons, which swallow touches.
+     *
+     * @param hudReserve fraction (0..0.3) of the screen height covered by the top HUD
+     * @param bottomReserve fraction (0..0.3) covered by bottom UI
+     * @param snap jump there now (level start); otherwise the idle camera eases over
+     */
+    public fitCameraToTable(hudReserve = this._hudReserve, bottomReserve = this._hudReserveBottom, snap = true): void {
+        const cam = this._mainCameraComp;
+        const camNode = this._mainCameraNode;
+        if (!cam || !camNode) return;
+        const ft = this._hudReserve = Math.min(0.3, Math.max(0, hudReserve));
+        const fb = this._hudReserveBottom = Math.min(0.3, Math.max(0, bottomReserve));
+        const size = view.getVisibleSize();
+        const aspect = size.width / Math.max(1, size.height);
+        const margin = 6;
+        const halfH = this.tableHeight / 2 + margin;
+        const halfW = this.tableWidth / 2 + margin;
+        const innerHalf = this.tableHeight / 2 - this.wallThickness;
+
+        // Smallest zoom where the table edges are on screen and the coin area (inside
+        // the walls) clears both HUD bands; walls may sit under the HUD, coins may not.
+        let ortho = Math.max(halfH, halfW / aspect, innerHalf / Math.max(0.2, 1 - ft - fb));
+        let lift = 0;
+        for (let i = 0; i < 200; i++) {
+            const lo = Math.max(innerHalf - ortho * (1 - 2 * ft), halfH - ortho);
+            const hi = Math.min(ortho * (1 - 2 * fb) - innerHalf, ortho - halfH);
+            if (lo <= hi) {
+                lift = Math.max(lo, Math.min(hi, 0));
+                break;
+            }
+            ortho *= 1.005;
+        }
+
+        this._defaultOrthoHeight = ortho;
+        this._originalCamPos.set(this._baseCamPos.x, this._baseCamPos.y + lift, this._baseCamPos.z);
+        const idle = this._currentPhase === GamePhase.WAITING_PLAYER
+            && (this.hitEffectManager?.isCameraAtRest ?? true);
+        if (snap && idle) {
+            cam.orthoHeight = ortho;
+            camNode.setPosition(this._originalCamPos);
         }
     }
 
@@ -1488,22 +1638,42 @@ export class GameLogic extends Component {
         }
     }
 
-    /** 連鎖撞擊：當下音高播放，然後再升 0.08。 */
+    /**
+     * Hit SFX at the clean-shot ladder pitch. `_rhythmPitch` is set from the combo
+     * in _awardSuccess (one major-scale step per consecutive clean shot) and
+     * dropped to the root on any miss/foul in _armTapRestart.
+     */
     private _playChainHitSfx(clip: AudioClip | null): void {
         const pitch = this._rhythmPitch;
         if (clip) SoundManager.instance?.playClip(clip, pitch);
         else SoundManager.instance?.playCollisionCoin(pitch);
-        this._rhythmPitch = Math.min(2.4, this._rhythmPitch + 0.08);
     }
 
-    /** 微震 + 被撞硬幣 squash / stretch。 */
-    private _impactJuice(hit: Node, shot: Node | null): void {
+    /**
+     * 0..1: closing speed of the two coins vs. a full-power shot. Relative
+     * velocity (not shot speed alone) so a coin rolling into a moving coin is soft.
+     */
+    private _impactStrength(shot: Node | null, hit: Node): number {
+        const a = shot?.getComponent(RigidBody2D)?.linearVelocity;
+        if (!a) return 0;
+        const b = hit.getComponent(RigidBody2D)?.linearVelocity;
+        const rvx = a.x - (b?.x ?? 0);
+        const rvy = a.y - (b?.y ?? 0);
+        const full = Math.max(1, this.velocityFactor * 400);
+        return Math.max(0, Math.min(1, Math.sqrt(rvx * rvx + rvy * rvy) / full));
+    }
+
+    /** Directional micro-shake + squash on the hit coin; hard hits add a radial ring. */
+    private _impactJuice(hit: Node, shot: Node | null, at?: Vec3, strength = 0): void {
         const dx = hit.position.x - (shot?.position.x ?? hit.position.x);
         const dy = hit.position.y - (shot?.position.y ?? hit.position.y);
         const dir = new Vec2(dx, dy);
         if (dir.length() > 0.001) dir.normalize();
         else dir.set(1, 0);
-        this.hitEffectManager?.shakeCamera(0.09, dir);
+        const hard = strength >= (this.hitEffectManager?.hardHitThreshold ?? 0.55);
+        // Soft taps get a 60ms nudge; hard hits a 120ms kick (HitEffectManager adds the freeze).
+        this.hitEffectManager?.shakeCamera(hard ? 0.12 : 0.06, dir);
+        if (hard && at) JuiceKit.impactRing(this.coinGroup, at, dir.x, dir.y, strength);
 
         const visual = hit.getChildByName('Sprite') ?? hit;
         Tween.stopAllByTarget(visual);
@@ -1518,7 +1688,8 @@ export class GameLogic extends Component {
     /** 失敗後等玩家點一下倒流。有 mulligan 時自動倒流。 */
     private _armTapRestart(): void {
         this._combo = 0;
-        if (this.coinHitCount === 0) this._rhythmPitch = 1;
+        // Any miss or foul drops the clean-shot ladder back to the root note.
+        this._rhythmPitch = 1;
         this._freezeAllCoins();
         this._restoreSpeed();
         this.hitEffectManager?.stopTracking();
@@ -1542,9 +1713,16 @@ export class GameLogic extends Component {
         this._awaitingTapRestart = false;
     }
 
-    private _onTapRestart = (_e?: EventTouch | EventMouse): void => {
+    /**
+     * True when a screen point is on HUD UI (back / music button). The tap-to-rewind
+     * listener is global, so without this a tap on Back also rewound the board.
+     */
+    public uiTapBlocker: ((screenPoint: Vec2) => boolean) | null = null;
+
+    private _onTapRestart = (e?: EventTouch | EventMouse): void => {
         if (!this._awaitingTapRestart) return;
         if (Date.now() - this._tapArmedAt < 80) return;
+        if (e && this.uiTapBlocker?.(e.getLocation())) return;
         this.startTimeReverse();
     };
 
@@ -1572,10 +1750,12 @@ export class GameLogic extends Component {
         this._shuffleToken++;
         this._shufflePending = false;
         this._bombChainHold = false;
-        // 玩家可能剛看到失誤提示就立刻點擊回退；Tween.stopAll() 會停掉提示的淡出，
-        // 必須先主動清除，否則提示會殘留在畫面上。
+        this._roundEpoch++;
+        // 失誤提示的淡出 tween 會被停掉，必須先主動清除，否則提示會殘留在畫面上。
         this._failHints?.clear();
-        Tween.stopAll();
+        JuiceKit.clearFx();
+        this.hitEffectManager?.cancelHitStop();
+        this._stopBoardTweens();
         this.hitEffectManager?.cancelFoulReplay();
         this._disarmTapRestart();
         this._restoreSpeed();
@@ -1599,6 +1779,26 @@ export class GameLogic extends Component {
         this._rewindElapsed = 0;
         this.currentPhase = GamePhase.REVERSING;
         this.hitEffectManager?.stopTracking();
+    }
+
+    /**
+     * Stop tweens on board coins only (squash, foul flash, knock-out fade).
+     * Never Tween.stopAll(): that also kills HUD/popup tweens whose completion
+     * callbacks destroy nodes (score floaters, VFX), leaving them stuck on screen.
+     */
+    private _stopBoardTweens(): void {
+        if (!this.coinGroup) return;
+        const stack: Node[] = [];
+        for (const child of this.coinGroup.children) {
+            if (child.getComponent(RigidBody2D)) stack.push(child);
+        }
+        while (stack.length) {
+            const n = stack.pop()!;
+            Tween.stopAllByTarget(n);
+            const sprite = n.getComponent(Sprite);
+            if (sprite) Tween.stopAllByTarget(sprite);
+            for (const c of n.children) stack.push(c);
+        }
     }
 
     private _tickTimeReverse(dt: number): void {
@@ -1675,6 +1875,9 @@ export class GameLogic extends Component {
 
     /** 游戏结束处理（整關放棄才走這裡；一般失誤改走 instantRestart） */
     private _handleGameOver(): void {
+        if (this._roundEnded) return;
+        this._roundEnded = true;
+        this._roundEpoch++;
         console.log(">>> 游戏结束 <<<");
         this._shuffleToken++;
         this._shufflePending = false;
@@ -1697,10 +1900,14 @@ export class GameLogic extends Component {
 
     /** 游戏胜利（桌面仅剩 1 枚硬币） */
     private _handleGameWin(): void {
+        if (this._roundEnded) return;
+        this._roundEnded = true;
+        this._roundEpoch++;
         console.log(">>> 游戏胜利 <<<");
         this._shuffleToken++;
         this._shufflePending = false;
         this._bombChainHold = false;
+        this._disarmTapRestart();
         this._restoreSpeed();
         this.hitEffectManager?.stopTracking();
         this._pendingLockedCoin = null;
@@ -1717,6 +1924,11 @@ export class GameLogic extends Component {
     /** 命中 1 枚硬币后的连击延续流程（延迟到摄像机还原后才启用操作） */
     private _continueWithLockedCoin(): void {
         this._restoreSpeed();
+        // The opening is over: authored start locks no longer apply.
+        for (const coin of this.coinGroup.children) {
+            const c = coin.getComponent(CoinController);
+            if (c) c.openingLocked = false;
+        }
 
         // 先禁用所有硬币
         for (const coin of this.coinGroup.children) {
@@ -1769,6 +1981,7 @@ export class GameLogic extends Component {
         }
 
         this.hitEffectManager?.onLaunch(coin, this);
+        this.onShotLaunch?.(coin);
         this._modShotCount++;
         this._mod?.onShotFired({
             coin,
@@ -1846,11 +2059,22 @@ export class GameLogic extends Component {
 
     /** 启用/禁用所有硬币的交互 */
     private _setCoinsInteraction(allowed: boolean): void {
+        // Level `canshot: false` used to be wiped here on every round start, so
+        // authored openings were never enforced. Honour it — unless that would leave
+        // no shooter at all (then everyone may shoot rather than soft-lock).
+        let honourLocks = false;
+        if (allowed) {
+            for (const coin of this.coinGroup.children) {
+                const c = coin.active ? coin.getComponent(CoinController) : null;
+                if (c && !c.openingLocked) { honourLocks = true; break; }
+            }
+        }
         for (const coin of this.coinGroup.children) {
             const ctrl = coin.getComponent(CoinController);
             if (ctrl) {
-                ctrl.allowedOperation = allowed;
-                ctrl.showIndicator(allowed);
+                const ok = allowed && !(honourLocks && ctrl.openingLocked);
+                ctrl.allowedOperation = ok;
+                ctrl.showIndicator(ok);
             }
             for (const behavior of coin.getComponents(BehaviorBase)) {
                 behavior.showIdleVisual();

@@ -107,6 +107,18 @@
         "default": "textures/bomb.png",
         "idle": "textures/bomb.png"
       }
+    },
+    {
+      "id": "maodie_cat_01",
+      "behavior": "FreezeBehavior",
+      "behaviors": [
+        "FreezeBehavior"
+      ],
+      "radius": 32,
+      "textures": {
+        "default": "textures/maodie_cat_01.png",
+        "idle": "textures/maodie_cat_01.png"
+      }
     }
   ]
 }

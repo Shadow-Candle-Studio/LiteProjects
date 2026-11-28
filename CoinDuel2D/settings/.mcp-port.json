@@ -1,0 +1,7 @@
+{
+  "editorPid": 50004,
+  "health": "http://127.0.0.1:3000/health",
+  "pid": 19800,
+  "port": 3000,
+  "url": "http://127.0.0.1:3000/mcp"
+}

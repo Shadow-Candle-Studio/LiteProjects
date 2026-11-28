@@ -1,0 +1,382 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>CoinDuel 美術生產線 — AI 產圖操作手冊</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm 16mm; }
+  * { box-sizing: border-box; }
+  body {
+    font: 10.3pt/1.68 "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", sans-serif;
+    color: #1e2330; margin: 0;
+  }
+  h1 { font-size: 18.5pt; margin: 0 0 3px; color: #16324f; }
+  .lead { color: #59637a; font-size: 9.5pt; margin-bottom: 15px; }
+  h2 {
+    font-size: 12.4pt; margin: 19px 0 7px; color: #16324f;
+    padding-bottom: 4px; border-bottom: 1.6px solid #d5dae5;
+    break-after: avoid;
+  }
+  h3 { font-size: 10.5pt; margin: 12px 0 4px; color: #223449; break-after: avoid; }
+  p { margin: 0 0 7px; }
+  ul, ol { margin: 0 0 8px; padding-left: 19px; }
+  li { margin-bottom: 3px; }
+  code {
+    font: 8.9pt Consolas, monospace; background: #eef1f6;
+    padding: 1px 4px; border-radius: 3px; color: #2b3a55;
+  }
+  pre {
+    font: 8.6pt/1.55 Consolas, monospace; background: #f6f8fc;
+    border: 1px solid #dde3ee; border-radius: 5px; padding: 9px 11px;
+    margin: 0 0 9px; white-space: pre-wrap; word-break: break-word;
+    color: #26364f; break-inside: avoid;
+  }
+  table { border-collapse: collapse; width: 100%; margin: 0 0 10px; font-size: 9.2pt; }
+  th, td { border: 1px solid #d5dae5; padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #eef2f8; font-weight: 700; color: #16324f; }
+  .box {
+    border-radius: 0 5px 5px 0; padding: 9px 12px; margin: 0 0 10px;
+    font-size: 9.5pt; line-height: 1.6; break-inside: avoid;
+  }
+  .blue  { background: #eef4fb; border-left: 3.5px solid #2f6fb5; }
+  .green { background: #edf8f1; border-left: 3.5px solid #26965a; }
+  .amber { background: #fdf6e7; border-left: 3.5px solid #d99a0b; }
+  .red   { background: #fdeeee; border-left: 3.5px solid #c9453f; }
+  .box strong:first-child { display: block; margin-bottom: 3px; }
+  .flow {
+    font: 8.9pt/1.7 Consolas, monospace; background: #f6f8fc;
+    border: 1px solid #dde3ee; border-radius: 6px; padding: 11px 13px;
+    margin: 0 0 10px; color: #26364f; break-inside: avoid;
+  }
+  .num { display: inline-block; width: 17px; height: 17px; line-height: 17px;
+         text-align: center; border-radius: 50%; background: #2f6fb5;
+         color: #fff; font-size: 8.6pt; font-weight: 700; margin-right: 5px; }
+  footer {
+    position: fixed; bottom: -11mm; left: 0; right: 0;
+    font-size: 7.5pt; color: #9aa3b2; text-align: center;
+  }
+  .pagebreak { page-break-before: always; }
+  .em { color: #16324f; font-weight: 700; }
+  .spec { font-size: 15pt; font-weight: 700; color: #2f6fb5; }
+</style>
+</head>
+<body>
+
+<footer>CoinDuel 美術生產線 · AI 產圖操作手冊</footer>
+
+<h1>CoinDuel 美術生產線</h1>
+<div class="lead">AI 產圖操作手冊 · 給負責生成圖像的人</div>
+
+<div class="box blue">
+<strong>先講清楚你在做什麼</strong>
+你不是在「畫插畫」，你是在<strong>生產符合規格的遊戲零件</strong>。
+系統會逐項量測你的圖，達標才收。所以目標不是「好看」，是<strong>「好看而且達標」</strong>。
+這份手冊講的就是怎麼在不犧牲品質的前提下，一次就過。
+</div>
+
+<h2>1. 你在整個流程裡的位置</h2>
+
+<div class="flow">表格裡寫好「要做什麼」（提示詞 + 參考圖）
+        ↓
+   ★ 你：用 AI 產圖  ← 你只負責這一步
+        ↓
+你把檔案丟進 Drive
+        ↓
+系統自動：去白底 → 量測規格 → 加陰影 → 歸檔
+        ↓
+表格告訴你結果：Done（收）或 Retry（退，附原因）</div>
+
+<p>你<strong>不需要</strong>去背、不需要加陰影、不需要調尺寸、不需要命名分類。
+那些全部自動完成。<strong>你只要把圖生成對。</strong></p>
+
+<h2>2. 三個硬性數字</h2>
+
+<p>只有三個數字會讓你被退件。記住它們，其他都是次要的。</p>
+
+<table>
+<tr><th style="width:22%">項目</th><th style="width:26%">要求</th><th>不合格時系統會說</th></tr>
+<tr>
+  <td><strong>填充率</strong></td>
+  <td><span class="spec">73% – 83%</span><br><span style="font-size:8.5pt;color:#66707f">主體佔整個畫面的比例</span></td>
+  <td><code>Fill ratio 4.5% is below 73% minimum</code></td>
+</tr>
+<tr>
+  <td><strong>長寬比</strong></td>
+  <td><span class="spec">1 : 1</span><br><span style="font-size:8.5pt;color:#66707f">正方形</span></td>
+  <td><code>Aspect ratio 1344x768 (1.750) is not 1.000</code></td>
+</tr>
+<tr>
+  <td><strong>置中</strong></td>
+  <td>偏移 <span class="spec">&lt; 6%</span></td>
+  <td><code>Subject off-centre (dx=+12.0%, dy=0.0%)</code></td>
+</tr>
+</table>
+
+<h3>為什麼填充率是 73%–83%？</h3>
+
+<p>這是幾何，不是隨便訂的。一個<strong>剛好內切在正方形裡的正圓</strong>，面積佔比是 π/4 = <strong>78.5%</strong>。</p>
+
+<pre>正方形邊長 1024
+內切圓直徑 1024，面積 = π × 512² ≈ 823,550
+畫面面積 = 1024² = 1,048,576
+佔比 = 823,550 / 1,048,576 ≈ 78.5%</pre>
+
+<div class="box amber">
+<strong>這代表什麼（很重要）</strong>
+一個「完美」的金幣，<strong>會剛好貼住畫面的四條邊</strong>。
+所以如果你生成的圖周圍有留白，填充率一定不夠。
+<strong>不要留邊、不要加外框、不要為了「呼吸感」縮小主體。</strong>
+</div>
+
+<p>上限 83% 則是防止主體溢出畫面 —— 之後做動畫時旋轉或縮放會被切到。</p>
+
+<h2>3. 五步標準動作</h2>
+
+<ol>
+  <li><span class="num">1</span><strong>查表格　</strong>在 <code>Asset_Tasks</code> 分頁篩選 <code>status = Pending</code>，挑一列。
+      看三欄：<code>asset_id</code>（檔名）、<code>final_prompt</code>（提示詞）、<code>ref_image</code>（參考圖）。</li>
+
+  <li><span class="num">2</span><strong>下載參考圖　</strong><code>ref_image</code> 那格會有連結。
+      <strong>一定要用</strong> —— 參考圖對畫風的影響遠大於文字描述。</li>
+
+  <li><span class="num">3</span><strong>生成　</strong>打開 AI 工具 → 上傳參考圖 → 貼上 <code>final_prompt</code> → 生成。
+      <strong>一次生成 2–4 張</strong>，挑最符合的。</li>
+
+  <li><span class="num">4</span><strong>自查（強烈建議）　</strong>先拖進網頁檢查器看會不會過，2 秒出結果。
+      省掉一輪往返。</li>
+
+  <li><span class="num">5</span><strong>交件　</strong>改名成 <code>&lt;asset_id&gt;.png</code>，放進 Drive 的 <code>01_Raw_Upload</code>。
+      等 1–2 分鐘回表格看結果。</li>
+</ol>
+
+<div class="box green">
+<strong>網頁檢查器（建議每次都用）</strong>
+<code>https://meyyds34555343.github.io/LiteProjects/art-checker.html</code><br>
+拖進去就知道合不合格、差多少、該怎麼改。圖片不會上傳，手機也能開。
+</div>
+
+<h2>4. 提示詞：怎麼寫才能一次就過</h2>
+
+<p>你本來就擅長 AI 產圖，所以這裡不講基礎。這裡只講<strong>「怎麼在保持品質的前提下命中那三個機械約束」</strong>。</p>
+
+<h3>必須包含的四類要素</h3>
+
+<table>
+<tr><th style="width:20%">類別</th><th style="width:34%">實例</th><th>作用</th></tr>
+<tr>
+  <td>主體描述</td>
+  <td><code>golden coin with embossed crown</code></td>
+  <td>畫什麼</td>
+</tr>
+<tr>
+  <td><strong>構圖佔比</strong></td>
+  <td><code>filling most of the frame</code><br><code>centered and not cropped</code><br><code>whole object visible</code></td>
+  <td><strong>直接決定填充率過不過</strong></td>
+</tr>
+<tr>
+  <td><strong>背景</strong></td>
+  <td><code>pure white background</code><br><code>no shadow, no gradient</code></td>
+  <td>去背演算法靠純白判斷邊界</td>
+</tr>
+<tr>
+  <td>風格</td>
+  <td><code>flat 2D cel-shaded game asset</code><br><code>bold black outline</code></td>
+  <td>統一畫風，且描邊讓去背更準</td>
+</tr>
+</table>
+
+<h3>可以直接套用的骨架</h3>
+
+<pre>&lt;主體描述&gt;, chunky toy feel, bold black outline,
+flat 2D cel-shaded game asset,
+filling most of the frame, centered and not cropped,
+pure white background, no shadow, no text</pre>
+
+<p>把第一行換成你要畫的東西，其餘照抄。這是驗證過能穩定通過的組合。</p>
+
+<h3>絕對不要寫的（會直接導致退件）</h3>
+
+<table>
+<tr><th style="width:40%">不要寫</th><th>為什麼</th></tr>
+<tr>
+  <td><code>drop shadow</code><br><code>cast shadow</code><br><code>ambient occlusion</code></td>
+  <td><strong>系統會自己加陰影</strong>（+4px X / +6px Y）。
+      你加了會變成雙層陰影，畫面變髒。</td>
+</tr>
+<tr>
+  <td><code>gradient background</code><br><code>vignette</code><br><code>textured background</code></td>
+  <td>去背靠「從邊界洪水填充純白」。背景不純白 → 去不乾淨 → 邊緣留白 haze。</td>
+</tr>
+<tr>
+  <td><code>margin</code><br><code>padding</code><br><code>breathing room</code></td>
+  <td>直接降低填充率，必退。</td>
+</tr>
+<tr>
+  <td><code>text</code>、<code>watermark</code>、<code>logo</code>、<code>label</code></td>
+  <td>會被算進主體，且遊戲內不該有文字。</td>
+</tr>
+<tr>
+  <td>多個物件（<code>a pile of coins</code>）</td>
+  <td>填充率算的是整體外框，多物件會讓單一物件過小、且邊界不規則。</td>
+</tr>
+</table>
+
+<div class="box red">
+<strong>最容易犯的錯：自己加陰影</strong>
+很多人習慣性寫「soft shadow for depth」。
+<strong>不要。</strong>系統會統一套用 <code>+4px X / +6px Y</code> 的陰影，
+你再加一層，成品會出現兩個方向不同的影子 —— 這是肉眼一看就露餡的低級錯誤。
+</div>
+
+<h3>尺寸：不要靠提示詞，去改工具設定</h3>
+
+<p>長寬比<strong>不可能</strong>靠文字描述保證。必須在 AI 工具裡把輸出尺寸設成正方形（1024×1024 或 1:1）。</p>
+
+<div class="box amber">
+如果你用的工具只能出 16:9 或 3:2，<strong>先裁成正方形再交</strong>。
+但注意：裁切會改變填充率（畫布變小，主體佔比反而變大，可能超過 83%）。
+<strong>最好的解法是一開始就用正方形輸出。</strong>
+</div>
+
+<h2>5. 為什麼你的圖會被退（完整診斷）</h2>
+
+<p>表格的 <code>error_reason</code> 欄會寫出原因。<strong>照下表對症下藥，不要整段提示詞重寫。</strong></p>
+
+<table>
+<tr><th style="width:30%">error_reason 長這樣</th><th style="width:30%">真正的原因</th><th>下次怎麼改</th></tr>
+<tr>
+  <td><code>Fill ratio 4.5% is below 73% minimum</code></td>
+  <td>主體畫太小，周圍大片留白</td>
+  <td>加 <code>filling most of the frame</code>、<code>large centered subject</code>。
+      移除任何 margin/padding 相關描述。</td>
+</tr>
+<tr>
+  <td><code>Fill ratio 88% is above 83% maximum</code></td>
+  <td>主體太大，已經貼邊或溢出</td>
+  <td>加 <code>centered with a small margin</code>。
+      <strong>注意：這不是要你留大片白，只是不要切到邊。</strong></td>
+</tr>
+<tr>
+  <td><code>Subject clipped at canvas edge: left (38%)</code></td>
+  <td>物件延伸到畫布外，被切斷</td>
+  <td>加 <code>whole object visible, not cropped</code>、<code>complete silhouette</code>。</td>
+</tr>
+<tr>
+  <td><code>Subject off-centre (dx=+12.0%)</code></td>
+  <td>主體偏向一側</td>
+  <td>加 <code>perfectly centered composition</code>、<code>symmetrical framing</code>。</td>
+</tr>
+<tr>
+  <td><code>Aspect ratio 1344x768 is not 1.000</code></td>
+  <td>輸出尺寸不是正方形</td>
+  <td><strong>不是提示詞問題。</strong>去改 AI 工具的輸出設定。</td>
+</tr>
+<tr>
+  <td><code>Background not uniform (border purity 45%)</code></td>
+  <td>背景不純白，有漸層或紋理</td>
+  <td>加 <code>pure white background</code>、<code>no gradient, no texture</code>。
+      這是警告，不一定退件，但去背品質會變差。</td>
+</tr>
+</table>
+
+<h3>退件訊息的分隔符號</h3>
+
+<p>如果同時有多項不合格，訊息會用 <code> | </code> 分隔，例如：</p>
+
+<pre>Fill ratio 4.5% is below 73% minimum | Subject off-centre (dx=+9.2%, dy=0.0%)</pre>
+
+<p>這代表<strong>兩個問題都要修</strong>，不要只改一個就重新交。</p>
+
+<h2>6. 交件前的 5 秒自查</h2>
+
+<ol>
+  <li>□ 檔名<strong>完全等於</strong>表格的 <code>asset_id</code>（含大小寫，不能有空格）</li>
+  <li>□ 是 <strong>PNG</strong>（不是 JPG，不是 WebP）</li>
+  <li>□ 背景是<strong>純白</strong>，不是灰、不是米白、沒有漸層</li>
+  <li>□ 主體<strong>接近貼邊但沒被切</strong></li>
+  <li>□ <strong>沒有自己加的陰影</strong></li>
+  <li>□ 正方形</li>
+</ol>
+
+<div class="box green">
+<strong>最保險的做法</strong>
+交件前把圖拖進網頁檢查器。
+它會直接告訴你「填充率 71.2%，需要 73% 以上」這種具體數字，
+比你自己目測準得多，而且只要 2 秒。
+</div>
+
+<h2>7. 禁忌清單</h2>
+
+<div class="box red">
+<strong>這些行為會造成系統重複處理或資料錯亂</strong>
+<ul style="margin:5px 0 0;padding-left:17px;">
+  <li><strong>不要覆蓋已交件的檔案</strong>（同名重傳會被當成新任務，可能跑兩次）</li>
+  <li><strong>不要自己建立子資料夾</strong></li>
+  <li><strong>不要修改表格裡的提示詞欄位</strong>（那是公式產生的，改了會影響所有人）</li>
+  <li><strong>不要手動改 <code>status</code> / <code>error_reason</code></strong>（系統會寫）</li>
+  <li><strong>一張圖一個檔案</strong>，不要把多個素材拼成一張</li>
+</ul>
+</div>
+
+<h2>8. 常見問題</h2>
+
+<table>
+<tr><th style="width:34%">問題</th><th>答</th></tr>
+<tr>
+  <td>要交多大尺寸？</td>
+  <td>看表格的 <code>specs</code> 欄。金幣通常 1024×1024，UI 元素 512×512。
+      系統會自動縮放到正確尺寸，所以<strong>生成時大一點沒關係</strong>，但不能比目標小。</td>
+</tr>
+<tr>
+  <td>可以交 JPG 嗎？</td>
+  <td>不建議。JPG 沒有透明通道，而且壓縮會在邊緣產生雜點，影響去背。
+      <strong>一律交 PNG。</strong></td>
+</tr>
+<tr>
+  <td>背景一定要純白嗎？</td>
+  <td>是。去背演算法從邊界往內「灌水」找背景，靠的是純白判斷。
+      純白以外的背景會去不乾淨。</td>
+</tr>
+<tr>
+  <td>描邊要多粗？</td>
+  <td>4px 左右（以 1024 畫面計）。太細的話去背會把描邊吃掉。</td>
+</tr>
+<tr>
+  <td>為什麼我的圖看起來沒問題卻被退？</td>
+  <td>通常是填充率差一點。你的眼睛會把「留白」當成設計感，但系統只看數字。
+      <strong>用網頁檢查器量一下就知道差多少。</strong></td>
+</tr>
+<tr>
+  <td>被退了幾次會不會有紀錄？</td>
+  <td>表格會保留最後一次的原因。不是考核，是幫你確認改了什麼。</td>
+</tr>
+</table>
+
+<h2>9. 一頁速查</h2>
+
+<div class="flow">記住三個數字
+    填充率  73% – 83%    （理想 78.5%，貼近四邊）
+    長寬比  1 : 1        （工具設定，不是提示詞）
+    置中    偏移 < 6%
+
+提示詞四要素
+    主體 + 填滿畫面 + 純白背景 + 平塗描邊
+
+絕對不要寫
+    drop shadow / cast shadow      ← 系統會加
+    gradient background            ← 去背會失敗
+    margin / padding               ← 填充率不足
+    text / watermark
+
+交件前
+    檔名對嗎？  PNG 嗎？  純白底嗎？  正方形嗎？  沒有自己加陰影吧？
+    拖進檢查器量一下。</div>
+
+<div class="box blue">
+<strong>還有問題？</strong>
+入口頁：<code>https://shadow-candle-studio.github.io/LiteProjects/</code><br>
+上面有檢查器、示範影片，以及表格與 Drive 的直接連結。
+</div>
+
+</body>
+</html>

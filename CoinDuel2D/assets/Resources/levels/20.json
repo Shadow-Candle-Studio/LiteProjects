@@ -2,27 +2,87 @@
     "id": 20,
     "width": 800,
     "height": 600,
-    "wall": { "thickness": 64 },
+    "wall": {
+        "thickness": 64
+    },
     "coins": [
-        { "type": "coin", "class": 1, "canshot": true, "x": -280, "y": 200 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 280, "y": 200 },
-        { "type": "coin", "class": 1, "canshot": true, "x": -140, "y": 200 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 140, "y": 200 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 0, "y": 200 },
-        { "type": "coin", "class": 1, "canshot": true, "x": -200, "y": -80 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 200, "y": -80 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 0, "y": -180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": -300, "y": -40 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 300, "y": -40 },
-        { "type": "block", "x": -80, "y": 80, "shape": "circle", "radius": 56 },
-        { "type": "block", "x": 80, "y": 80, "shape": "circle", "radius": 56 },
-        { "type": "block", "x": 0, "y": -40, "shape": "circle", "radius": 40 },
-        { "type": "mud", "x": -200, "y": 40, "shape": "circle", "radius": 48, "friction": 0.5 },
-        { "type": "mud", "x": 200, "y": 40, "shape": "circle", "radius": 48, "friction": 0.5 },
-        { "type": "mud", "x": 0, "y": -120, "shape": "circle", "radius": 56, "friction": 0.5 },
-        { "type": "bomb", "class": 1, "x": -140, "y": -140, "radius": 32 },
-        { "type": "bomb", "class": 1, "x": 140, "y": -140, "radius": 32 },
-        { "type": "bomb", "class": 1, "x": 0, "y": 80, "radius": 32 },
-        { "type": "bomb", "class": 1, "x": -260, "y": 100, "radius": 32 }
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": -280,
+            "y": 180
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": -110,
+            "y": 180,
+            "memeId": "maodie_cat_01",
+            "behaviors": [
+                "FreezeBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 110,
+            "y": 180,
+            "memeId": "meme_02",
+            "behaviors": [
+                "FlashStepBehavior"
+            ]
+        },
+        {
+            "type": "decoy",
+            "x": 280,
+            "y": 180
+        },
+        {
+            "type": "block",
+            "x": 0,
+            "y": 40,
+            "shape": "circle",
+            "radius": 44
+        },
+        {
+            "type": "mud",
+            "x": -160,
+            "y": -40,
+            "shape": "circle",
+            "radius": 48,
+            "friction": 0.5
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "x": -240,
+            "y": -160,
+            "memeId": "meme_05",
+            "behaviors": [
+                "KnockbackBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 80,
+            "y": -150,
+            "memeId": "coin_magnet",
+            "behaviors": [
+                "MagnetBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 260,
+            "y": -60
+        }
     ]
 }

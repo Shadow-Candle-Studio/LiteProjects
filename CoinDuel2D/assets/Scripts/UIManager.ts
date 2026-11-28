@@ -7,6 +7,7 @@ import { UIFail } from './UI/UIFail';
 import { UIRank } from './UI/UIRank';
 import { UIConfirm } from './UI/UIConfirm';
 import { UITips } from './UI/UITips';
+import { MemeRewardPopup } from './UI/MemeRewardPopup';
 import { TargetIndicator } from './Effects/TargetIndicator';
 const { ccclass, property } = _decorator;
 
@@ -69,6 +70,10 @@ export class UIManager extends Component {
         }
     }
 
+    onDestroy(): void {
+        this.buttonMusicSwith?.node?.off(Button.EventType.CLICK, this._onMusicClick, this);
+    }
+
     /** 点击音乐按钮：开/关 BGM 并切换图标 */
     private _onMusicClick(): void {
         const sm = SoundManager.instance;
@@ -114,13 +119,14 @@ export class UIManager extends Component {
     }
 
     public setLevel(level:number){
-        this.labelLevel.string = level.toString();
+        if (this.labelLevel) this.labelLevel.string = level.toString();
     }
 
     public setCoinsLeft(count: number): void {
         const label = this.labelCoinsLeft;
         if (!label) return;
-        label.string = `剩餘: ${count}`;
+        // Was a hardcoded Chinese template, so English players saw 剩餘: N.
+        label.string = I18n.t('game_coins_left', { count });
         const lastTwo = count > 0 && count <= 2;
         label.color = lastTwo ? new Color(255, 214, 90, 255) : new Color(255, 255, 255, 255);
         label.fontSize = lastTwo ? 28 : 24;
@@ -128,6 +134,7 @@ export class UIManager extends Component {
 
     /** Close win / fail / rank / confirm so only one overlay can be visible. */
     public closeAllOverlays(): void {
+        MemeRewardPopup.instance?.hideImmediately();
         this.uiWin?.close();
         this.uiFail?.close();
         this.uiRank?.close();
@@ -140,6 +147,7 @@ export class UIManager extends Component {
         if (this.uiLevelPanel) this.uiLevelPanel.active = true;
         if (this.uiScorePanel) this.uiScorePanel.active = true;
         if (this.buttonBack?.node) this.buttonBack.node.active = true;
+        if (this.labelCoinsLeft?.node) this.labelCoinsLeft.node.active = true;
     }
 
     /** Hide in-round HUD before showing win or fail (never leave both overlays up). */
@@ -147,12 +155,25 @@ export class UIManager extends Component {
         if (this.uiLevelPanel) this.uiLevelPanel.active = false;
         if (this.uiScorePanel) this.uiScorePanel.active = false;
         if (this.buttonBack?.node) this.buttonBack.node.active = false;
+        // The coins-left counter and the tutorial hand/arrows used to stay on top of
+        // the result panel (stale "Left: N", a hand pointing at a finished board).
+        if (this.labelCoinsLeft?.node) this.labelCoinsLeft.node.active = false;
+        this.hideBoardHints();
         if (kind === 'win') {
             this.uiFail?.close();
             this.uiRank?.close();
         } else {
             this.uiWin?.close();
         }
+    }
+
+    /** Hide the tutorial / idle hand and the target arrows (they live on this canvas). */
+    public hideBoardHints(): void {
+        if (this.clickNode?.isValid) {
+            Tween.stopAllByTarget(this.clickNode);
+            this.clickNode.active = false;
+        }
+        this.targetIndicator?.close();
     }
 
     /** 加分時分數彈一下，並浮出這次拿到的點數。 */

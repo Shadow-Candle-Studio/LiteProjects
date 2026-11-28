@@ -1,5 +1,5 @@
 import { LevelData } from '../LevelData';
-import { githubRawUrl } from '../Meme/CdnConfig';
+import { githubRawUrl, jsdelivrUrl } from '../Meme/CdnConfig';
 import { NetworkManager } from '../NetworkManager';
 
 /**
@@ -44,18 +44,45 @@ export class CdnLevelSource {
             return;
         }
 
-        const url = githubRawUrl('cdn/levels/' + id + '.json')
-            + '?t=' + Date.now().toString(36);
-        NetworkManager.HttpGet(url, (code, body) => {
-            const level = (code === 200 && body) ? CdnLevelSource._parse(body, id) : null;
-            CdnLevelSource._cache.set(id, level);
-            if (!level) {
-                console.log('[CdnLevel] level', id, 'not on CDN (code=' + code + ') — using bundled file');
-            } else {
-                console.log('[CdnLevel] level', id, 'from CDN, objects=' + level.coins.length);
+        // Read the branch directly with a strong cache-buster.
+        //
+        // Previously this asked the API which commit was current and read that
+        // exact SHA. That sounded safer but was wrong twice over: the API's
+        // commits?path= route lags behind recent pushes (it reported an old SHA
+        // right after a save), and it is rate limited to 60 requests/hour
+        // unauthenticated. Reading raw on the branch with two entropy sources in
+        // the query proved to reflect a commit immediately.
+        const rel = 'cdn/levels/' + id + '.json';
+        const bust = '?t=' + Date.now().toString(36)
+            + '&r=' + Math.random().toString(36).slice(2);
+
+        const sources = [
+            githubRawUrl(rel) + bust,
+            jsdelivrUrl(rel) + bust,
+        ];
+
+        const tryNext = (index: number): void => {
+            if (index >= sources.length) {
+                CdnLevelSource._cache.set(id, null);
+                console.log('[CdnLevel] level', id, 'missing on all mirrors — using bundled file');
+                cb(null);
+                return;
             }
-            cb(level);
-        });
+            const url = sources[index];
+            NetworkManager.HttpGet(url, (code, body) => {
+                const level = (code === 200 && body) ? CdnLevelSource._parse(body, id) : null;
+                if (!level) {
+                    console.log('[CdnLevel] mirror', index, 'missed level', id, '(code=' + code + ')');
+                    tryNext(index + 1);
+                    return;
+                }
+                CdnLevelSource._cache.set(id, level);
+                console.log('[CdnLevel] level', id, 'from mirror', index, 'objects=' + level.coins.length);
+                cb(level);
+            });
+        };
+
+        tryNext(0);
     }
 
     /** Drop memoised results (e.g. after the player pulls to refresh). */
