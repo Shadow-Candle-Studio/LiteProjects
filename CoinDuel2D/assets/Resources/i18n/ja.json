@@ -146,5 +146,15 @@
   "stage_17_name": "ステージ17 · 氷と炎",
   "stage_18_name": "ステージ18 · 霧の中",
   "stage_19_name": "ステージ19 · 磁気嵐",
-  "stage_20_name": "ステージ20 · 最終試験"
+  "stage_20_name": "ステージ20 · 最終試験",
+  "main_pve_mode": "PVEモード",
+  "pve_you": "あなた",
+  "pve_ai": "AI",
+  "pve_score": "あなた {player} : {ai} AI  ·  残り {left}",
+  "pve_your_turn": "あなたのターン",
+  "pve_ai_turn": "AIのターン",
+  "pve_your_score": "あなたの得点",
+  "pve_ai_score": "AIの得点",
+  "pve_win_title": "勝利！",
+  "pve_lose_title": "敗北"
 }

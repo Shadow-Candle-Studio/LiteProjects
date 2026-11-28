@@ -31,6 +31,27 @@ enum GamePhase {
     REVERSING,      // 時光倒流 0.3 秒
 }
 
+/**
+ * PVE 模式运行时接口。
+ *
+ * GameLogic 在 PVE 下不再走「A 打 B、A 消失、下一发用 B」的常规结算，
+ * 而是把碰撞归类（发射硬币 / 公共硬币）和结算交给模式控制器。
+ */
+export interface IPveRuntime {
+    /** 是否是双方持久存在的发射硬币 */
+    isLauncher(node: Node): boolean;
+    /** 是否仍是场上的公共硬币 */
+    isPublic(node: Node): boolean;
+    /** 发射硬币真正出手后回调 */
+    onShotLaunched?(coin: Node): void;
+    /** 所有硬币静止、准备结算时回调 */
+    onShotSettled(): void;
+    /** 玩家当前能否直接拖动这枚硬币（AI 的发射硬币永远不可由玩家操作） */
+    canPlayerLaunch?(coin: Node): boolean;
+    /** 任意两枚硬币发生接触（属性相克 / 连锁反应） */
+    onCoinCollision?(a: Node, b: Node): void;
+}
+
 @ccclass('GameLogic')
 export class GameLogic extends Component {
 
@@ -192,6 +213,9 @@ export class GameLogic extends Component {
      * 直接結算失敗面板，不進入點擊倒流流程。
      */
     public failImmediately: boolean = false;
+
+    /** 非空时表示当前是 PVE 模式，结算与碰撞归类交给它处理。 */
+    public pve: IPveRuntime | null = null;
 
     /** 教程模式下是否允许拖动这枚硬币 */
     public canLaunchCoin(coin: Node): boolean {
@@ -600,6 +624,14 @@ export class GameLogic extends Component {
         const nodeA = a.node;
         const nodeB = b.node;
 
+        // PVE 属性相克：任意两枚硬币的接触都要处理（不只限当前发射硬币），
+        // 这样被撞飞的硬币再去撞下一枚时也能触发连锁效果。
+        if (this.pve?.onCoinCollision
+            && nodeA.getComponent(CoinController)
+            && nodeB.getComponent(CoinController)) {
+            this.pve.onCoinCollision(nodeA, nodeB);
+        }
+
         // 任意硬币碰撞：检查是否有炸弹硬币被撞击并激活
         const markerA = nodeA.getComponent(BombCoinMarker);
         const markerB = nodeB.getComponent(BombCoinMarker);
@@ -614,6 +646,13 @@ export class GameLogic extends Component {
         const otherNode = nodeA === this._activeShotCoin ? nodeB : nodeA;
         if (nodeA !== this._activeShotCoin && nodeB !== this._activeShotCoin) return;
         if (this._hitCoinsThisShot.has(otherNode)) return;
+
+        // PVE：撞到双方那枚持久发射硬币只算物理碰撞，不计分也不播打击反馈；
+        // 只有撞到公共硬币才算命中。
+        if (this.pve) {
+            if (this.pve.isLauncher(otherNode)) return;
+            if (!this.pve.isPublic(otherNode)) return;
+        }
 
         // 假幣誘餌：高速穿過 + 紙屑，不算命中
         const decoy = otherNode.getComponent(FakeCoinDecoy);
@@ -977,7 +1016,8 @@ export class GameLogic extends Component {
             return;
         }
 
-        this._mod?.tick(deltaTime);
+        // PVE 是内置模式：不运行社区 Mod 的 tick，避免第三方规则误判胜负。
+        if (!this.pve) this._mod?.tick(deltaTime);
 
         // 1. 桌面边界反弹（含缺口侧边）
         // 必须先夹回墙内再判定坠落：墙本身没有物理碰撞体，全靠这里做位置约束。
@@ -1495,6 +1535,12 @@ export class GameLogic extends Component {
     private processResult() {
         console.log(">>> 物理静止，开始结算逻辑 <<<");
 
+        // ── PVE 模式：交给模式控制器结算（公共硬币移除 / 计分 / 换人） ──
+        if (this.pve) {
+            this.pve.onShotSettled();
+            return;
+        }
+
         // ── 教程模式 ──
         if (this.tutorialManager?.isActive()) {
             if (!this.tutorialManager.onTurnSettled()) {
@@ -1891,7 +1937,7 @@ export class GameLogic extends Component {
         SoundManager.instance?.stopDragDirectionLoop();
         SoundManager.instance?.playGameOver();
         const duration = Math.floor((Date.now() - this._gameStartTime) / 1000);
-        if (this.score > 0) {
+        if (this.score > 0 && !this.pve) {
             Leaderboard.addEntry(this.score, duration);
         }
         this._setCoinsInteraction(false);
@@ -1915,7 +1961,7 @@ export class GameLogic extends Component {
         SoundManager.instance?.stopDragDirectionLoop();
         this._setCoinsInteraction(false);
         const duration = Math.floor((Date.now() - this._gameStartTime) / 1000);
-        if (this.score > 0) {
+        if (this.score > 0 && !this.pve) {
             Leaderboard.addEntry(this.score, duration);
         }
         this.onGameWin?.(duration);
@@ -1982,6 +2028,7 @@ export class GameLogic extends Component {
 
         this.hitEffectManager?.onLaunch(coin, this);
         this.onShotLaunch?.(coin);
+        this.pve?.onShotLaunched?.(coin);
         this._modShotCount++;
         this._mod?.onShotFired({
             coin,
@@ -2043,18 +2090,62 @@ export class GameLogic extends Component {
         this.coinFallCount = 0;
         this._fallen.clear();
         this._hitCoinsThisShot.clear();
-        this._setCoinsInteraction(true);
-        this._captureShot();
-        const shooter = this._run?.findShooter(this.coinGroup) ?? null;
-        this._run?.attachAura(this.coinGroup, shooter);
-        this._worldStats?.ensure(this.coinGroup, this.tableHeight);
-        this._worldStats?.sync(this._combo, this.countCoins());
+        if (this.pve) {
+            // PVE 由模式控制器只解锁当前出手的那一枚硬币；
+            // 不要全员解锁，也不要给「第一枚硬币」套上局内光环。
+            this._captureShot();
+        } else {
+            this._setCoinsInteraction(true);
+            this._captureShot();
+            const shooter = this._run?.findShooter(this.coinGroup) ?? null;
+            this._run?.attachAura(this.coinGroup, shooter);
+            this._worldStats?.ensure(this.coinGroup, this.tableHeight);
+            this._worldStats?.sync(this._combo, this.countCoins());
+        }
         this.tutorialManager?.resetIdleTimer();
     }
 
     /** 重置空闲计时器（由 TutorialManager 代理） */
     public resetIdleTimer(): void {
         this.tutorialManager?.resetIdleTimer();
+    }
+
+    /** PVE：当前这一发直接撞到的硬币（结算前读取，只有公共硬币会进来）。 */
+    public get pveHitCoins(): Node[] {
+        return Array.from(this._hitCoinsThisShot).filter((node) => node?.isValid);
+    }
+
+    /** PVE：玩家得分。AI 得分由模式控制器自行记录。 */
+    public addPveScore(points: number): void {
+        if (!points) return;
+        this.score += points;
+        this.onScoreUpdate?.(this.score, 1);
+    }
+
+    /** PVE：玩家是否能直接拖动这枚硬币（AI 回合 / AI 硬币均为 false）。 */
+    public pveCanPlayerLaunch(coin: Node): boolean {
+        if (!this.pve) return true;
+        return this.pve.canPlayerLaunch ? this.pve.canPlayerLaunch(coin) : true;
+    }
+
+    /** PVE：只允许指定硬币被拖动（传 null 全部禁用）。 */
+    public setOnlyCoinInteractive(coin: Node | null): void {
+        if (!this.coinGroup) return;
+        for (const child of this.coinGroup.children) {
+            const ctrl = child.getComponent(CoinController);
+            if (!ctrl) continue;
+            const allowed = child === coin;
+            ctrl.allowedOperation = allowed;
+            ctrl.showIndicator(allowed);
+            const rb = child.getComponent(RigidBody2D);
+            if (rb) rb.linearDamping = this.coinDamping;
+        }
+    }
+
+    /** PVE：交出本局结果。玩家胜走胜利面板，AI 胜走失败面板。 */
+    public endPveRound(playerWon: boolean): void {
+        if (playerWon) this._handleGameWin();
+        else this._handleGameOver();
     }
 
     /** 启用/禁用所有硬币的交互 */

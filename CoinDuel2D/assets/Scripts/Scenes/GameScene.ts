@@ -44,12 +44,14 @@ import { JuiceKit } from '../UI/JuiceKit';
 import { HudSafeArea } from '../UI/HudSafeArea';
 import { StreakRiskCard } from '../UI/StreakRiskCard';
 import { bankRewardFor, isStreakMilestone, nextMilestone } from '../Meme/StreakLadderRules';
+import { PveManager } from '../PVE/PveManager';
 
 const { ccclass, property } = _decorator;
 
 export enum GameMode{
     Level = 0,
     Ladder, // 天梯模式（随机关卡）
+    PVE, // 玩家对战 AI
 }
 
 /** Beginner tutorial for the first 4 campaign stages now lives in Campaign/CampaignConfig.ts. */
@@ -97,6 +99,8 @@ export class GameScene extends Component {
     private _levelFiles: string[] = [];
     /** Stars / streak / pity computed at win time, shown under the win board. */
     private _winPayoff: IWinPayoff | null = null;
+    /** PVE 模式控制器（仅 GameMode.PVE 时存在） */
+    private _pve: PveManager | null = null;
 
     protected onLoad(): void {
         ScreenFit.install();
@@ -132,7 +136,7 @@ export class GameScene extends Component {
         if (!ui || !canvasT || canvasT.height <= 0) return { top: 0, bottom: 0 };
         const H = canvasT.height;
         const tutorial = this.tutorialManager?.layoutNodes;
-        const topNodes = [ui.buttonBack?.node, ui.buttonMusicSwith?.node, ui.uiLevelPanel, ui.uiScorePanel, ui.labelCoinsLeft?.node, tutorial?.top];
+        const topNodes = [ui.buttonBack?.node, ui.buttonMusicSwith?.node, ui.uiLevelPanel, ui.uiScorePanel, ui.labelCoinsLeft?.node, this._pve?.hudNode, tutorial?.top];
         const bottomNodes = [tutorial?.bottom];
         const extent = (n: Node | null | undefined, edge: 'top' | 'bottom'): number => {
             if (!n?.isValid) return 0;
@@ -183,6 +187,7 @@ export class GameScene extends Component {
         this.level = 1;
         this.uiManager.setLevel(this.level);
         this.gameLogic.coinPrefab = this.coinPrefab;
+        this.gameLogic.pve = null;
         this.gameLogic.uiTapBlocker = (pt) => this._isOnHudButton(pt);
         this.gameLogic.onShotLaunch = this._onShotLaunch;
         UITweens.tuneButtons(this.uiManager.node);
@@ -231,6 +236,13 @@ export class GameScene extends Component {
 
                 // CDN sync + optional Scratch from explicit ?mod= / ?modUrl= only
                 ModAutoBoot.prepare(sync, (_bootErr, mod) => {
+                    // PVE：固定桌面 + 公共硬币，不使用关卡 / Scratch / 教程
+                    if (GameScene.mode === GameMode.PVE) {
+                        LevelManager.clear();
+                        this._startPve();
+                        return;
+                    }
+
                     // Ladder is always random rounds — never Scratch / campaign / tutorial
                     if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
@@ -277,6 +289,11 @@ export class GameScene extends Component {
         if (this.uiManager.uiWin) {
             // 下一关
             this.uiManager.uiWin.onBtnNextClick = () => {
+                // PVE 面板只保留退出按钮；这里只是兜底。
+                if (GameScene.mode === GameMode.PVE) {
+                    director.loadScene('main');
+                    return;
+                }
                 this._hideRewardPopup();
                 this.uiManager.closeAllOverlays();
                 this.uiManager.showPlayingHUD();
@@ -294,7 +311,8 @@ export class GameScene extends Component {
             this.uiManager.uiWin.onBtnHomeClick = () => {
                 this.uiManager.closeAllOverlays();
                 UITweens.coinWipe(this.node, () => {
-                    if (GameScene.mode === GameMode.Ladder) {
+                    if (GameScene.mode === GameMode.Ladder || GameScene.mode === GameMode.PVE) {
+                        LevelManager.clear();
                         director.loadScene('main');
                     } else {
                         LevelManager.clear();
@@ -310,7 +328,8 @@ export class GameScene extends Component {
             this.uiManager.uiFail.onBtnHomeClick = () => {
                 this.uiManager.closeAllOverlays();
                 UITweens.coinWipe(this.node, () => {
-                    if (GameScene.mode === GameMode.Ladder) {
+                    if (GameScene.mode === GameMode.Ladder || GameScene.mode === GameMode.PVE) {
+                        LevelManager.clear();
                         director.loadScene('main');
                     } else {
                         LevelManager.clear();
@@ -327,6 +346,8 @@ export class GameScene extends Component {
             };
             // 重试
             this.uiManager.uiFail.onBtnRetryClick = () => {
+                // PVE 面板只保留退出按钮；这里只是兜底。
+                if (GameScene.mode === GameMode.PVE) return;
                 const t0 = Date.now();
                 // Dev-only budget check: tap Retry -> playable board must stay under 1s.
                 if (!JuiceKit.isRelease) {
@@ -360,11 +381,18 @@ export class GameScene extends Component {
         }
 
         this.uiManager.onBack = () => {
+            // PVE 的回合倒计时与 AI 出手在退出确认弹窗期间暂停。
+            this._pve?.setPaused(true);
             this.uiManager.uiConfirm.open(I18n.t('confirm_quit'), (yes)=>{
+                if (!yes) {
+                    this._pve?.setPaused(false);
+                    return;
+                }
                 if (yes){
                     UITweens.coinWipe(this.node, () => {
-                        if (GameScene.mode === GameMode.Ladder) {
-                            // 如果是天梯模式，退出后回到首页
+                        if (GameScene.mode === GameMode.Ladder || GameScene.mode === GameMode.PVE) {
+                            // 天梯 / PVE：退出后回到首页
+                            LevelManager.clear();
                             director.loadScene('main');
                         }else if (GameScene.mode === GameMode.Level){
                             // 如果是关卡模式，退出后回到关卡选择
@@ -383,6 +411,10 @@ export class GameScene extends Component {
         // }
 
         this.gameLogic.onGameOver = (duration: number) => {
+            if (GameScene.mode === GameMode.PVE) {
+                this._presentPveEndOverlay(false, duration);
+                return;
+            }
             let lost = 0;
             if (GameScene.mode === GameMode.Ladder) {
                 lost = MemeCollectionManager.recordLadderLoss();
@@ -416,6 +448,10 @@ export class GameScene extends Component {
         };
 
         this.gameLogic.onGameWin = (duration: number) => {
+            if (GameScene.mode === GameMode.PVE) {
+                this._presentPveEndOverlay(true, duration);
+                return;
+            }
             const pending: IGachaReward[] = [];
             this._winPayoff = null;
             let finished = false;
@@ -818,6 +854,120 @@ export class GameScene extends Component {
         this.tutorialManager?.skipTutorial();
     }
 
+    // ── PVE 模式 ────────────────────────────────────────────────────────
+
+    /**
+     * 建立 PVE 桌面：两枚持久发射硬币 + 固定数量的公共硬币。
+     * 不使用关卡 / Scratch / 教程；超时、轮流出手和胜负由 PveManager 处理。
+     */
+    private _startPve(): void {
+        const gl = this.gameLogic;
+        if (!gl?.isValid) return;
+
+        this._hideRewardPopup();
+        this.clearCoins();
+        gl.clearProps();
+        gl.enabled = true;
+        gl.failImmediately = false;
+
+        // 封闭桌面：PVE 硬币只在桌内运动，不会掉出缺口。
+        this.tableController.tableWidth = 1280;
+        this.tableController.tableHeight = 720;
+        this.tableController.gaps = [];
+        this.tableController.gapWidth = 0;
+        gl.tableWidth = this.tableController.tableWidth;
+        gl.tableHeight = this.tableController.tableHeight;
+        gl.wallThickness = this.tableController.wallThickness;
+        gl.gaps = [];
+        gl.gapWidth = 0;
+        this.tableController.drawTable();
+
+        // PVE 不需要新手教程或闲置手势提示。
+        if (this.tutorialManager) {
+            this.tutorialManager.skipTutorial();
+            this.tutorialManager.enabled = false;
+            gl.tutorialManager = null;
+        }
+
+        this._pve = gl.getComponent(PveManager) ?? gl.addComponent(PveManager);
+        this._pve.configure(ConfigManager.getPveConfig());
+        if (!this._pve.setup(gl)) {
+            console.error('[PVE] 桌面初始化失败');
+            return;
+        }
+        gl.pve = this._pve;
+        gl.beginLevel();
+
+        // 「剩余」显示公共硬币，而不是把两枚发射硬币也数进去。
+        gl.onCoinsLeft = () => this.uiManager.setCoinsLeft(this._pve?.publicCoinsLeft ?? 0);
+        this.uiManager.setScore(0);
+        this.uiManager.setCoinsLeft(this._pve.publicCoinsLeft);
+        this.uiManager.setLevel(1);
+
+        this._pve.startGame();
+        this.onGameStart();
+
+        // PVE 的比分、回合、剩余公共硬币都集中显示在顶部 PVE HUD，
+        // 隐藏原有的关卡 / 得分 / 剩余标签，避免和它重叠。
+        if (this.uiManager.uiLevelPanel) this.uiManager.uiLevelPanel.active = false;
+        if (this.uiManager.uiScorePanel) this.uiManager.uiScorePanel.active = false;
+        if (this.uiManager.labelCoinsLeft?.node) this.uiManager.labelCoinsLeft.node.active = false;
+        const stats = gl.coinGroup.getChildByName('WorldStats');
+        if (stats) stats.active = false;
+
+        this._pve.setHudVisible(true);
+        this._fitCamera();
+    }
+
+    /** PVE 结算面板：只保留退出按钮，并把得分行改成「你 / AI」。 */
+    private _presentPveEndOverlay(playerWon: boolean, duration: number): void {
+        const playerScore = this._pve?.playerScore ?? this.gameLogic.score;
+        const aiScore = this._pve?.aiScore ?? 0;
+        this._pve?.setPaused(false);
+        this._pve?.setHudVisible(false);
+        this.uiManager.uiConfirm?.close();
+        // 结果面板只保留「退出」：音乐按钮的渲染顺序在面板之上，会露出来。
+        if (this.uiManager.buttonMusicSwith?.node) this.uiManager.buttonMusicSwith.node.active = false;
+
+        if (playerWon) {
+            this.uiManager.prepareEndGameOverlay('win');
+            const uiWin = this.uiManager.uiWin;
+            if (!uiWin) return;
+            uiWin.show(playerScore, aiScore, duration);
+            this._setPanelKey(uiWin.level, 'LevelKey', 'pve_your_score');
+            this._setPanelKey(uiWin.score, 'ScoreKey', 'pve_ai_score');
+            this._setPanelHead(uiWin.node, 'pve_win_title');
+            if (uiWin.btnNext) uiWin.btnNext.active = false;
+            if (uiWin.btnHome) uiWin.btnHome.active = true;
+            return;
+        }
+
+        this.uiManager.prepareEndGameOverlay('fail');
+        const uiFail = this.uiManager.uiFail;
+        if (!uiFail) return;
+        uiFail.show(playerScore, aiScore, duration, I18n.t('game_exit'));
+        this._setPanelKey(uiFail.level, 'LevelKey', 'pve_your_score');
+        this._setPanelKey(uiFail.score, 'ScoreKey', 'pve_ai_score');
+        this._setPanelHead(uiFail.node, 'pve_lose_title');
+        if (uiFail.btnRetry) uiFail.btnRetry.active = false;
+        if (uiFail.btnRank) uiFail.btnRank.active = false;
+        if (uiFail.btnHome) uiFail.btnHome.active = true;
+    }
+
+    /** UIWin / UIFail 的 Value 与同级的 LevelKey / ScoreKey 是兄弟节点。 */
+    private _setPanelKey(value: Label | null, keyNodeName: string, textKey: string): void {
+        const keyNode = value?.node?.parent?.getChildByName(keyNodeName);
+        const label = keyNode?.getComponent(Label);
+        if (label) label.string = I18n.t(textKey);
+    }
+
+    private _setPanelHead(panel: Node | null, textKey: string): void {
+        const head = panel?.getChildByName('Board')?.getChildByName('head');
+        if (!head) return;
+        const label = head.getComponent(Label) ?? head.getComponentInChildren(Label);
+        if (label) label.string = I18n.t(textKey);
+    }
+
     /** 构建当前关卡的统一教程步骤：数据驱动（CampaignConfig）+ 动态道具介绍 */
     private _buildTutorialSteps(data: LevelData): TutorialStep[] {
         const steps: TutorialStep[] = [];
@@ -1028,6 +1178,7 @@ export class GameScene extends Component {
         if (this.gameLogic?.isValid) {
             this.gameLogic.uiTapBlocker = null;
             this.gameLogic.onShotLaunch = null;
+            this.gameLogic.pve = null;
         }
         if (this.tutorialManager?.isValid) this.tutorialManager.onLayoutChanged = null;
     }
@@ -1037,6 +1188,11 @@ export class GameScene extends Component {
         if (JuiceKit.isRelease) return;
         if (event.keyCode === KeyCode.KEY_Q && this._debugPanel) {
             this._debugPanel.active = !this._debugPanel.active;
+        }
+
+        // PVE：T 键切换硬币上的 A/B/C 属性标签（仅开发环境）
+        if (event.keyCode === KeyCode.KEY_T && this._pve) {
+            this._pve.toggleCoinTypes();
         }
 
         // 数字键 1-9：读取 memes.json 配置并切换所有硬币贴图/音效

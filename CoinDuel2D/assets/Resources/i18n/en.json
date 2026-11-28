@@ -146,5 +146,15 @@
   "stage_17_name": "Stage 17 · Fire & Ice",
   "stage_18_name": "Stage 18 · Fog of Fakes",
   "stage_19_name": "Stage 19 · Magnet Storm",
-  "stage_20_name": "Stage 20 · Final Exam"
+  "stage_20_name": "Stage 20 · Final Exam",
+  "main_pve_mode": "PVE Mode",
+  "pve_you": "You",
+  "pve_ai": "AI",
+  "pve_score": "You {player} : {ai} AI  ·  {left} left",
+  "pve_your_turn": "Your turn",
+  "pve_ai_turn": "AI's turn",
+  "pve_your_score": "Your score",
+  "pve_ai_score": "AI score",
+  "pve_win_title": "Victory!",
+  "pve_lose_title": "Defeat"
 }

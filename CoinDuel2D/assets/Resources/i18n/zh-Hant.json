@@ -146,5 +146,15 @@
   "stage_17_name": "第 17 關 · 冰火",
   "stage_18_name": "第 18 關 · 迷霧",
   "stage_19_name": "第 19 關 · 磁暴",
-  "stage_20_name": "第 20 關 · 大考"
+  "stage_20_name": "第 20 關 · 大考",
+  "main_pve_mode": "人機對戰",
+  "pve_you": "你",
+  "pve_ai": "AI",
+  "pve_score": "你 {player} : {ai} AI  ·  剩餘 {left}",
+  "pve_your_turn": "你的回合",
+  "pve_ai_turn": "AI 回合",
+  "pve_your_score": "你的得分",
+  "pve_ai_score": "AI 得分",
+  "pve_win_title": "勝利！",
+  "pve_lose_title": "失敗"
 }

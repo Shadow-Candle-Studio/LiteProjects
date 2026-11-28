@@ -43,5 +43,14 @@
         "subViewWidth": 500,
         "subViewHeight": 500,
         "subViewDuration": 2
+    },
+    "pve": {
+        "turnSeconds": 10,
+        "publicCoinCount": 9,
+        "aiAccuracy": 0.7,
+        "aiShotPower": 1,
+        "aiDelay": 0.7,
+        "advantageMomentumScale": 1.2,
+        "disadvantageMomentumScale": 0.8
     }
 }

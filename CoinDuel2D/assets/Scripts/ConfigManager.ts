@@ -46,11 +46,32 @@ export interface HitEffectManagerConfig {
     subViewDuration: number;
 }
 
+/** PVE 模式配置 */
+export interface PveConfig {
+    /** 每回合限时（秒） */
+    turnSeconds: number;
+    /** 场上公共硬币数量 */
+    publicCoinCount: number;
+    /** AI 命中率 0..1 */
+    aiAccuracy: number;
+    /** AI 发射力度倍数 */
+    aiShotPower: number;
+    /** AI 出手前等待（秒） */
+    aiDelay: number;
+    /** 克制方命中时，被命中硬币速度倍数（默认 1.2） */
+    advantageMomentumScale?: number;
+    /** 被克制方命中时，被命中硬币速度倍数（默认 0.8） */
+    disadvantageMomentumScale?: number;
+    /** 调试：是否在硬币上显示 A/B/C；不填则开发环境显示、发布包隐藏 */
+    showCoinTypes?: boolean;
+}
+
 /** 完整配置结构 */
 export interface GameConfig {
     gameLogic: GameLogicConfig;
     tableController: TableControllerConfig;
     hitEffectManager: HitEffectManagerConfig;
+    pve?: PveConfig;
 }
 
 /**
@@ -91,5 +112,10 @@ export class ConfigManager {
     /** 获取 HitEffectManager 配置 */
     static getHitEffectManagerConfig(): HitEffectManagerConfig | null {
         return ConfigManager._config?.hitEffectManager ?? null;
+    }
+
+    /** 获取 PVE 配置 */
+    static getPveConfig(): PveConfig | null {
+        return ConfigManager._config?.pve ?? null;
     }
 }
