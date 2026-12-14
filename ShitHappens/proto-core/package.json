@@ -1,0 +1,10 @@
+{
+  "name": "shithappens-proto-core",
+  "private": true,
+  "type": "module",
+  "description": "无引擎依赖的肠道软体物理核心原型（纯 TS，Node 直接跑）",
+  "scripts": {
+    "demo": "node demo.ts",
+    "bench": "node bench.ts"
+  }
+}

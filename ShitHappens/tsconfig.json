@@ -1,0 +1,20 @@
+{
+  /* Base configuration. Do not edit this field. */
+  "extends": "./temp/tsconfig.cocos.json",
+
+  /* Add your custom configuration here. */
+  "compilerOptions": {
+    "strict": false
+  },
+
+  /* proto-core 是独立运行的 Node 原型（用 node:fs 等 Node API），
+     不能进 Cocos 的 TS 工程，否则 npx tsc --noEmit 会报错。 */
+  "exclude": [
+    "proto-core",
+    "library",
+    "temp",
+    "build",
+    "profiles",
+    "node_modules"
+  ]
+}
