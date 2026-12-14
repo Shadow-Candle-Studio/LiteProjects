@@ -80,6 +80,8 @@ export class LadderManager extends Component {
     private _aiCoin: Node | null = null;
     private _redCoins: Node[] = [];
     private _blueCoins: Node[] = [];
+    /** 本发（含连锁/间接）所有接触过的硬币，用于判定间接碰到对方颜色的犯规。 */
+    private _shotTouched = new Set<Node>();
     private _playerScore = 0;
     private _aiScore = 0;
     private _playerMult = 1;
@@ -159,18 +161,35 @@ export class LadderManager extends Component {
     /** GameLogic 在硬币真正发射后调用。 */
     public onShotLaunched(_coin: Node): void {
         if (this._state !== 'player' && this._state !== 'ai') return;
+        this._shotTouched.clear();
         this._state = 'resolving';
         this._refreshHud();
     }
 
     /**
+     * GameLogic 记录本发中任意两枚硬币的接触（含连锁）。
+     *
+     * 只在本发飞行/结算期间（resolving）记录，用于犯规判定：
+     * 间接碰到对方颜色（例如 发射红 A → 打中红 B → B 又碰到蓝 C）同样算犯规。
+     */
+    public onCoinContact(a: Node, b: Node): void {
+        if (this._state !== 'resolving') return;
+        if (this._colorOf(a) !== null && a?.isValid && a.active) this._shotTouched.add(a);
+        if (this._colorOf(b) !== null && b?.isValid && b.active) this._shotTouched.add(b);
+    }
+
+    /**
      * GameLogic 在所有硬币静止、准备结算时调用。
      *
-     * 依「发射硬币这一发直接碰到的硬币（按接触顺序）」判定：
-     * - 碰到任意对方颜色 → 犯规：发射硬币保留、不计分、本方倍率清 1；
-     * - 只碰到同色 → 成功：发射硬币消失、得分 += 当前倍率、倍率 +1，
-     *   第一个碰到的同色硬币成为下一次发射硬币；
-     * - 一枚都没碰到 → 未命中：发射硬币保留、不计分、倍率不变。
+     * 犯规看「本发所有接触过的硬币」（含连锁/间接）：
+     * 只要直接或间接碰到任意对方颜色 → 犯规：发射硬币保留、不计分、本方倍率清 1。
+     *   例：发射红 A → 打中红 B → B 又碰到蓝 C，也算犯规。
+     *
+     * 传递目标看「发射硬币直接碰到的硬币（按接触顺序）」：
+     * - 没犯规且有直接命中 → 成功：发射硬币消失、得分 += 当前倍率、倍率 +1，
+     *   第一个直接碰到的同色硬币成为下一次发射硬币（同时碰到的其他同色不影响）；
+     * - 一枚都没直接碰到 → 未命中：发射硬币保留、不计分、倍率不变。
+     *
      * 之后检查是否有一方同色用尽，否则换人。
      */
     public onShotSettled(): void {
@@ -180,7 +199,12 @@ export class LadderManager extends Component {
         const shooter = side === 'player' ? this._playerCoin : this._aiCoin;
         const oppColor = side === 'player' ? AI_COLOR : PLAYER_COLOR;
 
-        // 发射硬币这一发直接碰到的硬币（ladderHitCoins 按接触顺序）。
+        // 本发所有接触过的硬币（含连锁/间接）→ 犯规判定。
+        const allTouched = Array.from(this._shotTouched).filter(
+            (c) => !!c && c.isValid && c.active && this._colorOf(c) !== null,
+        );
+        this._shotTouched.clear();
+        // 发射硬币直接碰到的硬币（ladderHitCoins 按接触顺序）→ 传递目标。
         const touched = this._gl.ladderHitCoins.filter(
             (c) => !!c && c.isValid && c.active && this._colorOf(c) !== null,
         );
@@ -189,12 +213,12 @@ export class LadderManager extends Component {
         let foul = false;
         let scored = false;
 
-        if (touched.some((c) => this._colorOf(c) === oppColor)) {
-            // 犯规：任意方式碰到对方颜色。
+        // 犯规：直接或间接碰到任意对方颜色。
+        if (allTouched.some((c) => this._colorOf(c) === oppColor)) {
             foul = true;
             mult = 1;
         } else if (touched.length > 0) {
-            // 成功：第一个碰到的同色硬币成为下一次发射硬币。
+            // 成功：第一个直接碰到的同色硬币成为下一次发射硬币。
             const first = touched[0];
             if (side === 'player') {
                 this._playerScore += mult;
@@ -261,6 +285,8 @@ export class LadderManager extends Component {
             this._finish(this._playerScore > this._aiScore);
             return;
         }
+        // 新回合开始，清掉上一发可能残留的接触记录。
+        this._shotTouched.clear();
 
         const gl = this._gl;
         const token = ++this._turnToken;
@@ -618,6 +644,7 @@ export class LadderManager extends Component {
         if (this._hudRoot?.isValid) this._hudRoot.destroy();
         this._redCoins.length = 0;
         this._blueCoins.length = 0;
+        this._shotTouched.clear();
         this._gl = null;
         this._hudRoot = null;
     }

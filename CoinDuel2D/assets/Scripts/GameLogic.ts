@@ -45,6 +45,8 @@ export interface ILadderRuntime {
     onShotSettled(): void;
     /** 玩家当前能否直接拖动这枚硬币（AI 的发射硬币永远不可由玩家操作） */
     canPlayerLaunch?(coin: Node): boolean;
+    /** 场上任意两枚硬币发生接触（含发射硬币之外的连锁碰撞），用于间接犯规判定 */
+    onCoinContact?(a: Node, b: Node): void;
 }
 
 @ccclass('GameLogic')
@@ -1378,6 +1380,14 @@ export class GameLogic extends Component {
     private _onBeginContact(a: Collider2D, b: Collider2D): void {
         const nodeA = a.node;
         const nodeB = b.node;
+
+        // 天梯：记录任意两枚硬币的接触（不只限当前发射硬币），
+        // 这样「发射红 A → 打中红 B → B 又碰到蓝 C」这种间接碰到对方颜色也能判定犯规。
+        if (this.ladder?.onCoinContact
+            && nodeA.getComponent(CoinController)
+            && nodeB.getComponent(CoinController)) {
+            this.ladder.onCoinContact(nodeA, nodeB);
+        }
 
         // 任意硬币碰撞：检查是否有炸弹硬币被撞击并激活
         const markerA = nodeA.getComponent(BombCoinMarker);
