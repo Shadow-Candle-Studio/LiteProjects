@@ -26,32 +26,18 @@ import { UITweens } from '../UI/UITweens';
 import { IMemeCoinData, IGachaReward } from '../Meme/MemeCoinData';
 import { MemeAbilityBridge } from '../Meme/MemeAbilityBridge';
 import { MemeCoinTag } from '../Meme/MemeCoinTag';
-import { isGachaExcluded } from '../Meme/MemeAbilityResolve';
-
-/** Ladder meme coins by minimum tier: each new tier band adds one ability to the mix. */
-const LADDER_MEME_COINS: { tier: number; memeId: string; behavior: string }[] = [
-    { tier: 2, memeId: 'maodie_cat_01', behavior: 'FreezeBehavior' },
-    { tier: 3, memeId: 'meme_03', behavior: 'FreezeBehavior' },
-    { tier: 4, memeId: 'meme_02', behavior: 'FlashStepBehavior' },
-    { tier: 5, memeId: 'meme_04', behavior: 'FlashStepBehavior' },
-    { tier: 6, memeId: 'meme_05', behavior: 'KnockbackBehavior' },
-    { tier: 8, memeId: 'coin_magnet', behavior: 'MagnetBehavior' },
-];
 import { MemeRewardPopup } from '../UI/MemeRewardPopup';
 import type { IWinPayoff } from '../UI/UIWin';
 import { ScreenFit } from '../UI/ScreenFit';
 import { JuiceKit } from '../UI/JuiceKit';
 import { HudSafeArea } from '../UI/HudSafeArea';
-import { StreakRiskCard } from '../UI/StreakRiskCard';
-import { bankRewardFor, isStreakMilestone, nextMilestone } from '../Meme/StreakLadderRules';
-import { PveManager } from '../PVE/PveManager';
+import { LadderManager } from '../Ladder/LadderManager';
 
 const { ccclass, property } = _decorator;
 
 export enum GameMode{
     Level = 0,
-    Ladder, // 天梯模式（随机关卡）
-    PVE, // 玩家对战 AI
+    Ladder, // 天梯模式（玩家 vs AI，轮流弹射公共硬币）
 }
 
 /** Beginner tutorial for the first 4 campaign stages now lives in Campaign/CampaignConfig.ts. */
@@ -99,8 +85,8 @@ export class GameScene extends Component {
     private _levelFiles: string[] = [];
     /** Stars / streak / pity computed at win time, shown under the win board. */
     private _winPayoff: IWinPayoff | null = null;
-    /** PVE 模式控制器（仅 GameMode.PVE 时存在） */
-    private _pve: PveManager | null = null;
+    /** 天梯模式控制器（仅 GameMode.Ladder 时存在） */
+    private _ladder: LadderManager | null = null;
 
     protected onLoad(): void {
         ScreenFit.install();
@@ -136,7 +122,7 @@ export class GameScene extends Component {
         if (!ui || !canvasT || canvasT.height <= 0) return { top: 0, bottom: 0 };
         const H = canvasT.height;
         const tutorial = this.tutorialManager?.layoutNodes;
-        const topNodes = [ui.buttonBack?.node, ui.buttonMusicSwith?.node, ui.uiLevelPanel, ui.uiScorePanel, ui.labelCoinsLeft?.node, this._pve?.hudNode, tutorial?.top];
+        const topNodes = [ui.buttonBack?.node, ui.buttonMusicSwith?.node, ui.uiLevelPanel, ui.uiScorePanel, ui.labelCoinsLeft?.node, this._ladder?.hudNode, tutorial?.top];
         const bottomNodes = [tutorial?.bottom];
         const extent = (n: Node | null | undefined, edge: 'top' | 'bottom'): number => {
             if (!n?.isValid) return 0;
@@ -187,12 +173,10 @@ export class GameScene extends Component {
         this.level = 1;
         this.uiManager.setLevel(this.level);
         this.gameLogic.coinPrefab = this.coinPrefab;
-        this.gameLogic.pve = null;
+        this.gameLogic.ladder = null;
         this.gameLogic.uiTapBlocker = (pt) => this._isOnHudButton(pt);
         this.gameLogic.onShotLaunch = this._onShotLaunch;
         UITweens.tuneButtons(this.uiManager.node);
-        // 天梯模式：任何失敗擊打在物理停止後直接彈出失敗面板
-        this.gameLogic.failImmediately = GameScene.mode === GameMode.Ladder;
         this.gameLogic.enablePowerAimFeedback = false;
         this.gameLogic.enableObstacleAimLine = false;
         this.gameLogic.score = 0;
@@ -238,22 +222,10 @@ export class GameScene extends Component {
 
                 // CDN sync + optional Scratch from explicit ?mod= / ?modUrl= only
                 ModAutoBoot.prepare(sync, (_bootErr, mod) => {
-                    // PVE：固定桌面 + 公共硬币，不使用关卡 / Scratch / 教程
-                    if (GameScene.mode === GameMode.PVE) {
-                        LevelManager.clear();
-                        this._startPve();
-                        return;
-                    }
-
-                    // Ladder is always random rounds — never Scratch / campaign / tutorial
+                    // 天梯：固定桌面 + 公共硬币，不使用关卡 / Scratch / 教程
                     if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
-                        this.tutorialManager?.skipTutorial();
-                        if (this.gameLogic) {
-                            this.gameLogic.enablePowerAimFeedback = false;
-                            this.gameLogic.enableObstacleAimLine = false;
-                        }
-                        this.startNewRound();
+                        this._startLadder();
                         return;
                     }
 
@@ -305,8 +277,8 @@ export class GameScene extends Component {
         if (this.uiManager.uiWin) {
             // 下一关
             this.uiManager.uiWin.onBtnNextClick = () => {
-                // PVE 面板只保留退出按钮；这里只是兜底。
-                if (GameScene.mode === GameMode.PVE) {
+                // 天梯面板只保留退出按钮；这里只是兜底。
+                if (GameScene.mode === GameMode.Ladder) {
                     director.loadScene('main');
                     return;
                 }
@@ -316,18 +288,13 @@ export class GameScene extends Component {
                 if (GameScene.mode === GameMode.Level) {
                     // 关卡模式：加载下一关
                     this._loadNextLevel();
-                } else if (GameScene.mode === GameMode.Ladder){
-                    // 随机模式：开始新的一轮
-                    this.level++;
-                    this.uiManager.setLevel(this.level);
-                    this.startNewRound();
                 }
             };
             // 返回：关卡模式→选关；天梯→主菜单（与 Fail 一致）
             this.uiManager.uiWin.onBtnHomeClick = () => {
                 this.uiManager.closeAllOverlays();
                 UITweens.coinWipe(this.node, () => {
-                    if (GameScene.mode === GameMode.Ladder || GameScene.mode === GameMode.PVE) {
+                    if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
                         director.loadScene('main');
                     } else {
@@ -344,7 +311,7 @@ export class GameScene extends Component {
             this.uiManager.uiFail.onBtnHomeClick = () => {
                 this.uiManager.closeAllOverlays();
                 UITweens.coinWipe(this.node, () => {
-                    if (GameScene.mode === GameMode.Ladder || GameScene.mode === GameMode.PVE) {
+                    if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
                         director.loadScene('main');
                     } else {
@@ -362,8 +329,8 @@ export class GameScene extends Component {
             };
             // 重试
             this.uiManager.uiFail.onBtnRetryClick = () => {
-                // PVE 面板只保留退出按钮；这里只是兜底。
-                if (GameScene.mode === GameMode.PVE) return;
+                // 天梯面板只保留退出按钮；这里只是兜底。
+                if (GameScene.mode === GameMode.Ladder) return;
                 const t0 = Date.now();
                 // Dev-only budget check: tap Retry -> playable board must stay under 1s.
                 if (!JuiceKit.isRelease) {
@@ -371,14 +338,6 @@ export class GameScene extends Component {
                 }
                 this.uiManager.closeAllOverlays();
                 this.uiManager.showPlayingHUD();
-                if (GameScene.mode === GameMode.Ladder) {
-                    // 天梯模式失败：重新从第一关开始
-                    this.level = 1;
-                    this.uiManager.setLevel(1);
-                    LevelManager.clear();
-                    this.startNewRound();
-                    return;
-                }
                 const levelData = LevelManager.getCurrent();
                 if (levelData) {
                     this._initFromLevel(levelData);
@@ -397,17 +356,17 @@ export class GameScene extends Component {
         }
 
         this.uiManager.onBack = () => {
-            // PVE 的回合倒计时与 AI 出手在退出确认弹窗期间暂停。
-            this._pve?.setPaused(true);
+            // 天梯的回合倒计时与 AI 出手在退出确认弹窗期间暂停。
+            this._ladder?.setPaused(true);
             this.uiManager.uiConfirm.open(I18n.t('confirm_quit'), (yes)=>{
                 if (!yes) {
-                    this._pve?.setPaused(false);
+                    this._ladder?.setPaused(false);
                     return;
                 }
                 if (yes){
                     UITweens.coinWipe(this.node, () => {
-                        if (GameScene.mode === GameMode.Ladder || GameScene.mode === GameMode.PVE) {
-                            // 天梯 / PVE：退出后回到首页
+                        if (GameScene.mode === GameMode.Ladder) {
+                            // 天梯：退出后回到首页
                             LevelManager.clear();
                             director.loadScene('main');
                         }else if (GameScene.mode === GameMode.Level){
@@ -427,14 +386,9 @@ export class GameScene extends Component {
         // }
 
         this.gameLogic.onGameOver = (duration: number) => {
-            if (GameScene.mode === GameMode.PVE) {
-                this._presentPveEndOverlay(false, duration);
-                return;
-            }
-            let lost = 0;
             if (GameScene.mode === GameMode.Ladder) {
-                lost = MemeCollectionManager.recordLadderLoss();
-                if (lost > 0) console.log('[Ladder] streak ended at', lost);
+                this._presentLadderEndOverlay(false, duration);
+                return;
             }
             this.uiManager.prepareEndGameOverlay('fail');
             const uiFail = this.uiManager.uiFail;
@@ -444,14 +398,7 @@ export class GameScene extends Component {
                     currentLevel,
                     this.gameLogic.score,
                     duration,
-                    I18n.t(GameScene.mode === GameMode.Ladder ? 'ladder_restart' : 'fail_retry_level'),
-                    {
-                        streakLost: lost,
-                        // Ladder: the pity counter is what makes "one more run" feel safe.
-                        pityWinsLeft: GameScene.mode === GameMode.Ladder
-                            ? MemeCollectionManager.pityStatus?.winsLeft ?? 0
-                            : 0,
-                    },
+                    I18n.t('fail_retry_level'),
                 );
             }
         };
@@ -464,8 +411,8 @@ export class GameScene extends Component {
         };
 
         this.gameLogic.onGameWin = (duration: number) => {
-            if (GameScene.mode === GameMode.PVE) {
-                this._presentPveEndOverlay(true, duration);
+            if (GameScene.mode === GameMode.Ladder) {
+                this._presentLadderEndOverlay(true, duration);
                 return;
             }
             const pending: IGachaReward[] = [];
@@ -493,12 +440,9 @@ export class GameScene extends Component {
                     for (const m of stageMemes) {
                         pending.push({ meme: m, isNew: true, fromPity: false, streak: 0 });
                     }
-                } else if (GameScene.mode === GameMode.Ladder) {
-                    pending.push(...this._collectLadderRewards());
                 }
 
-                // Rewards first, then (Ladder milestone only) the Bank vs. Push On card.
-                const afterRewards = () => this._maybeOfferBank(finish);
+                const afterRewards = () => finish();
                 const rewards = pending.filter((r) => !!r?.meme);
                 if (rewards.length) {
                     const popup = MemeRewardPopup.instance ?? this._ensureRewardPopup();
@@ -558,14 +502,7 @@ export class GameScene extends Component {
         this._fitCamera();
     }
 
-    // ── Ladder 模式：連勝 + 抽卡 ──────────────────────────────────────────
-    /**
-     * Called on a Ladder win, before the win overlay appears.
-     *
-     * Order matters: the streak must be recorded first (so the gacha uses the
-     * new streak for weighting), then streak milestones are granted for free,
-     * then one gacha pull is made. All unlocks are queued into a single reveal.
-     */
+    // ── 關卡模式勝利面板 ─────────────────────────────────────────────────
     private _presentWinOverlay(duration: number): void {
         const perfect = JuiceFeedbackController.notifyWin(duration);
         this.uiManager.prepareEndGameOverlay('win');
@@ -575,89 +512,15 @@ export class GameScene extends Component {
             uiWin.show(currentLevel, this.gameLogic.score, duration, {
                 perfect,
                 combo: this.gameLogic.comboCount,
-                nextLabelKey: GameScene.mode === GameMode.Ladder ? 'game_next_match' : 'game_next_level',
+                nextLabelKey: 'game_next_level',
                 payoff: this._winPayoff,
                 perfectVfx: JuiceFeedbackController.instance?.perfectVfxPreset,
             });
-            if (GameScene.mode === GameMode.Ladder) {
-                uiWin.setNextEnabled(true);
-            } else if (LevelManager.isScratchPack()) {
+            if (LevelManager.isScratchPack()) {
                 uiWin.setNextEnabled(false);
             } else {
                 uiWin.setNextEnabled(LevelManager.hasNextLevel());
             }
-        }
-    }
-
-    /** Ladder streak, milestones, and one gacha pull — queued before the win UI. */
-    private _collectLadderRewards(): IGachaReward[] {
-        const streakFrom = MemeCollectionManager.streak;
-        const bestBefore = MemeCollectionManager.bestStreak;
-        const pityBefore = MemeCollectionManager.pityStatus;
-        const streak = MemeCollectionManager.recordLadderWin();
-        console.log('[Ladder] win, streak =', streak);
-
-        const rewards: IGachaReward[] = [];
-        for (const meme of MemeCollectionManager.collectProgressionUnlocks()) {
-            rewards.push({ meme, isNew: true, fromPity: false, streak });
-        }
-        const pull = MemeCollectionManager.pullLadderReward();
-        if (pull) rewards.push(pull);
-
-        const pityAfter = MemeCollectionManager.pityStatus;
-        this._winPayoff = {
-            streakFrom,
-            streakTo: streak,
-            bestBefore,
-            // A new meme resets the bar: animate from empty rather than draining backwards.
-            pity: pityAfter
-                ? {
-                    progressFrom: pityBefore && pityBefore.progress <= pityAfter.progress ? pityBefore.progress : 0,
-                    progress: pityAfter.progress,
-                    winsLeft: pityAfter.winsLeft,
-                }
-                : null,
-        };
-        return rewards;
-    }
-
-    /**
-     * Ladder streak milestone (5/10/15, then every 5): offer Bank vs. Push On.
-     * `done` always runs exactly once, whatever happens, so the win screen can
-     * never be swallowed.
-     */
-    private _maybeOfferBank(done: () => void): void {
-        let called = false;
-        const once = () => { if (!called) { called = true; done(); } };
-        try {
-            const streak = MemeCollectionManager.streak;
-            if (GameScene.mode !== GameMode.Ladder || !isStreakMilestone(streak)) { once(); return; }
-            const card = StreakRiskCard.ensure(this.node);
-            if (!card) { once(); return; }
-            const reward = bankRewardFor(streak);
-            const next = nextMilestone(streak);
-            card.offer({
-                streak,
-                minRarity: reward.minRarity,
-                nextMilestone: next,
-                nextRarity: bankRewardFor(next).minRarity,
-            }, (choice) => {
-                if (choice !== 'bank') { once(); return; }
-                const res = MemeCollectionManager.bankStreak(reward.minRarity, reward.tokens);
-                console.log('[Ladder] banked streak', res.banked, '->', res.reward?.meme.id ?? `${res.tokens} shards`);
-                if (this._winPayoff) {
-                    this._winPayoff.banked = res.banked;
-                    const pity = MemeCollectionManager.pityStatus;
-                    this._winPayoff.pity = pity ? { progressFrom: 0, progress: pity.progress, winsLeft: pity.winsLeft } : null;
-                }
-                const popup = res.reward ? (MemeRewardPopup.instance ?? this._ensureRewardPopup()) : null;
-                if (popup?.isValid && res.reward) popup.showQueue([res.reward], once);
-                else once();
-            });
-        } catch (err) {
-            console.error('[GameScene] bank offer failed, continuing:', err);
-            StreakRiskCard.hideAll();
-            once();
         }
     }
 
@@ -667,10 +530,9 @@ export class GameScene extends Component {
         for (const popup of scene.getComponentsInChildren(MemeRewardPopup)) {
             popup.hideImmediately();
         }
-        StreakRiskCard.hideAll();
     }
 
-    /** Last-resort popup creation so Ladder rewards are never silent. */
+    /** Last-resort popup creation so campaign rewards are never silent. */
     private _ensureRewardPopup(): MemeRewardPopup | null {
         const existing = this.node.scene?.getComponentInChildren(MemeRewardPopup);
         if (existing) return existing;
@@ -702,17 +564,12 @@ export class GameScene extends Component {
      */
     private _applyActiveMeme(): void {
         const pick = this._resolvePlayerMeme();
-        this._activeMeme = pick;
         const juice = JuiceFeedbackController.instance;
         if (pick && juice) {
             juice.setActiveMeme(pick);
             console.log('[Meme] active:', pick.id, pick.rarity);
         }
-        // The ability itself is attached at launch (see _onShotLaunch), to the coin
-        // the player actually flicks — at round start every coin is a candidate.
     }
-
-    private _activeMeme: IMemeCoinData | null = null;
 
     /**
      * The player's meme: the one they equipped in the Dictionary, else the starter.
@@ -731,55 +588,19 @@ export class GameScene extends Component {
     }
 
     /**
-     * Ladder: the launched coin carries the player's meme ability (and art).
-     * Campaign: puzzles use only their authored coins, so a rare meme can never
-     * trivialise or break a level — your meme is heard, not played, there.
-     * Punisher memes (Bomb) are cosmetic only: equipping one must never lose a run.
+     * 關卡模式：發射時清除所有 coin 的 meme 能力。
+     *
+     * 關卡謎題只使用作者配置的硬幣（behaviors），不套用玩家裝備的 meme 能力
+     * —— 稀有 meme 絕不能 trivialise 或搞壞關卡；它只被「聽見」（語音/字幕），
+     * 不被「玩到」。Punisher meme（Bomb）僅為裝飾。
      */
     private _onShotLaunch = (coin: Node): void => {
         const gl = this.gameLogic;
         if (!gl?.coinGroup?.isValid) return;
-        for (const c of gl.coinGroup.children) if (c !== coin) MemeAbilityBridge.clear(c);
-        const meme = this._activeMeme;
-        if (GameScene.mode !== GameMode.Ladder || !meme || isGachaExcluded(meme)) {
-            MemeAbilityBridge.clear(coin);
-            return;
-        }
-        MemeAbilityBridge.applyToCoin(coin, meme, gl);
-        const sync = gl.getComponent(AssetSyncManager);
-        const url = meme.coinTextureUrl;
-        if (sync && url) sync.applyCoinSkin(coin, { default: url, idle: url, aim: url, shot: url, hitted: url });
+        for (const c of gl.coinGroup.children) MemeAbilityBridge.clear(c);
     };
 
-    /**
-     * Ladder climbs get spicier: from tier 2, a few plain coins become meme coins
-     * with abilities (Freeze → Flash → Knockback → Magnet as the tier rises).
-     * More variety per run, and every new face is a meme to spot and chase.
-     */
-    private _sprinkleLadderMemeCoins(tier: number): void {
-        const pool = LADDER_MEME_COINS.filter((m) => tier >= m.tier);
-        if (!pool.length) return;
-        const count = Math.min(3, Math.floor(tier / 2));
-        const coins = this.gameLogic.coinGroup.children.filter(
-            (c) => !!c.getComponent(CoinController) && !c.getComponent(BombCoinMarker),
-        );
-        // Keep at least two plain coins so a round never opens on a wall of abilities.
-        const slots = Math.max(0, Math.min(count, coins.length - 2));
-        for (let i = 0; i < slots; i++) {
-            const coin = coins.splice(Math.floor(Math.random() * coins.length), 1)[0];
-            const pick = pool[Math.floor(Math.random() * pool.length)];
-            this.gameLogic.attachCoinBehavior(coin, pick.behavior);
-            MemeCoinTag.tag(coin, pick.memeId);
-            const meme = MemeCollectionManager.getMeme(pick.memeId);
-            const sync = this.gameLogic.getComponent(AssetSyncManager);
-            if (meme?.coinTextureUrl && sync) {
-                const u = meme.coinTextureUrl;
-                sync.applyCoinSkin(coin, { default: u, idle: u, aim: u, shot: u, hitted: u });
-            }
-        }
-    }
-
-    // 开始新的一局（天梯模式）
+    /** 關卡模式的隨機 fallback 桌面（無 levelData 時）。 */
     private startNewRound(){
         this._hideRewardPopup();
         if (this.gameLogic?.isValid) this.gameLogic.enabled = true;
@@ -796,13 +617,10 @@ export class GameScene extends Component {
         this.gameLogic.mudPrefab = this.mudPrefab;
         this.gameLogic.explosionPrefab = this.explosionPrefab;
 
-        const ladderTier = GameScene.mode === GameMode.Ladder
-            ? Math.max(this.level, MemeCollectionManager.save.ladderStage)
-            : this.level;
-
+        const tier = this.level;
         const inc = this.tableController.gapWidthIncrement;
-        this.tableController.gapWidth = this._baseGapWidth + ladderTier * inc;
-        const gapCount = ((ladderTier - 1) % 4) + 1;
+        this.tableController.gapWidth = this._baseGapWidth + tier * inc;
+        const gapCount = ((tier - 1) % 4) + 1;
         this.tableController.generateRandomGaps(gapCount);
         // 同步缺口数据到 GameLogic（反弹跳过 + 侧边反弹用）
         this.gameLogic.gaps = this.tableController.gaps.slice();
@@ -810,10 +628,7 @@ export class GameScene extends Component {
 
         // 绘制绿色桌面 + 围墙（含缺口）
         this.tableController.drawTable();
-        let coinCount = 6;
-        if (GameScene.mode === GameMode.Ladder) {
-            coinCount = Math.min(5 + Math.floor(ladderTier / 2), 12);
-        }
+        const coinCount = 6;
         let coinPositions = this.roundManager.newRound(
             this.tableController.tableWidth,
             this.tableController.tableHeight,
@@ -837,17 +652,16 @@ export class GameScene extends Component {
             // 注入 GameLogic 引用，用于弹射后通知状态切换
             let ctrl = coin.addComponent(CoinController);
             ctrl.setGameLogic(this.gameLogic);
-            //if (i === 0) this.gameLogic.attachCoinBehavior(coin, 'FreezeBehavior');
         }
 
-        // 生成随机道具（天梯模式，level >= 2 时）
+        // 生成随机道具
         const props = this.roundManager.generateRandomProps(
             this.tableController.tableWidth,
             this.tableController.tableHeight,
             this.gameLogic.wallThickness,
             this.gameLogic.coinRadius,
             coinPositions,
-            GameScene.mode === GameMode.Ladder ? ladderTier : this.level,
+            this.level,
         );
         for (const prop of props) {
             if (prop.type === 'blocker') {
@@ -867,20 +681,17 @@ export class GameScene extends Component {
         if (this._memesConfig) {
             this._applyCoinConfig(this.coinId);
         }
-        // After the skin pass, so meme coins keep their own art.
-        if (GameScene.mode === GameMode.Ladder) this._sprinkleLadderMemeCoins(ladderTier);
         this.onGameStart();
-        // Ladder: never show beginner tutorial / skip button
         this.tutorialManager?.skipTutorial();
     }
 
-    // ── PVE 模式 ────────────────────────────────────────────────────────
+    // ── 天梯模式 ────────────────────────────────────────────────────────
 
     /**
-     * 建立 PVE 桌面：两枚持久发射硬币 + 固定数量的公共硬币。
-     * 不使用关卡 / Scratch / 教程；超时、轮流出手和胜负由 PveManager 处理。
+     * 建立天梯桌面：两枚持久发射硬币 + 固定数量的公共硬币。
+     * 不使用关卡 / Scratch / 教程；超时、轮流出手和胜负由 LadderManager 处理。
      */
-    private _startPve(): void {
+    private _startLadder(): void {
         const gl = this.gameLogic;
         if (!gl?.isValid) return;
 
@@ -888,9 +699,8 @@ export class GameScene extends Component {
         this.clearCoins();
         gl.clearProps();
         gl.enabled = true;
-        gl.failImmediately = false;
 
-        // 封闭桌面：PVE 硬币只在桌内运动，不会掉出缺口。
+        // 封闭桌面：天梯硬币只在桌内运动，不会掉出缺口。
         this.tableController.tableWidth = 1280;
         this.tableController.tableHeight = 720;
         this.tableController.gaps = [];
@@ -902,32 +712,32 @@ export class GameScene extends Component {
         gl.gapWidth = 0;
         this.tableController.drawTable();
 
-        // PVE 不需要新手教程或闲置手势提示。
+        // 天梯不需要新手教程或闲置手势提示。
         if (this.tutorialManager) {
             this.tutorialManager.skipTutorial();
             this.tutorialManager.enabled = false;
             gl.tutorialManager = null;
         }
 
-        this._pve = gl.getComponent(PveManager) ?? gl.addComponent(PveManager);
-        this._pve.configure(ConfigManager.getPveConfig());
-        if (!this._pve.setup(gl)) {
-            console.error('[PVE] 桌面初始化失败');
+        this._ladder = gl.getComponent(LadderManager) ?? gl.addComponent(LadderManager);
+        this._ladder.configure(ConfigManager.getLadderConfig());
+        if (!this._ladder.setup(gl)) {
+            console.error('[Ladder] 桌面初始化失败');
             return;
         }
-        gl.pve = this._pve;
+        gl.ladder = this._ladder;
         gl.beginLevel();
 
         // 「剩余」显示公共硬币，而不是把两枚发射硬币也数进去。
-        gl.onCoinsLeft = () => this.uiManager.setCoinsLeft(this._pve?.publicCoinsLeft ?? 0);
+        gl.onCoinsLeft = () => this.uiManager.setCoinsLeft(this._ladder?.publicCoinsLeft ?? 0);
         this.uiManager.setScore(0);
-        this.uiManager.setCoinsLeft(this._pve.publicCoinsLeft);
+        this.uiManager.setCoinsLeft(this._ladder.publicCoinsLeft);
         this.uiManager.setLevel(1);
 
-        this._pve.startGame();
+        this._ladder.startGame();
         this.onGameStart();
 
-        // PVE 的比分、回合、剩余公共硬币都集中显示在顶部 PVE HUD，
+        // 天梯的比分、回合、剩余公共硬币都集中显示在顶部天梯 HUD，
         // 隐藏原有的关卡 / 得分 / 剩余标签，避免和它重叠。
         if (this.uiManager.uiLevelPanel) this.uiManager.uiLevelPanel.active = false;
         if (this.uiManager.uiScorePanel) this.uiManager.uiScorePanel.active = false;
@@ -935,16 +745,16 @@ export class GameScene extends Component {
         const stats = gl.coinGroup.getChildByName('WorldStats');
         if (stats) stats.active = false;
 
-        this._pve.setHudVisible(true);
+        this._ladder.setHudVisible(true);
         this._fitCamera();
     }
 
-    /** PVE 结算面板：只保留退出按钮，并把得分行改成「你 / AI」。 */
-    private _presentPveEndOverlay(playerWon: boolean, duration: number): void {
-        const playerScore = this._pve?.playerScore ?? this.gameLogic.score;
-        const aiScore = this._pve?.aiScore ?? 0;
-        this._pve?.setPaused(false);
-        this._pve?.setHudVisible(false);
+    /** 天梯结算面板：只保留退出按钮，并把得分行改成「你 / AI」。 */
+    private _presentLadderEndOverlay(playerWon: boolean, duration: number): void {
+        const playerScore = this._ladder?.playerScore ?? this.gameLogic.score;
+        const aiScore = this._ladder?.aiScore ?? 0;
+        this._ladder?.setPaused(false);
+        this._ladder?.setHudVisible(false);
         this.uiManager.uiConfirm?.close();
         // 结果面板只保留「退出」：音乐按钮的渲染顺序在面板之上，会露出来。
         if (this.uiManager.buttonMusicSwith?.node) this.uiManager.buttonMusicSwith.node.active = false;
@@ -954,9 +764,9 @@ export class GameScene extends Component {
             const uiWin = this.uiManager.uiWin;
             if (!uiWin) return;
             uiWin.show(playerScore, aiScore, duration);
-            this._setPanelKey(uiWin.level, 'LevelKey', 'pve_your_score');
-            this._setPanelKey(uiWin.score, 'ScoreKey', 'pve_ai_score');
-            this._setPanelHead(uiWin.node, 'pve_win_title');
+            this._setPanelKey(uiWin.level, 'LevelKey', 'ladder_your_score');
+            this._setPanelKey(uiWin.score, 'ScoreKey', 'ladder_ai_score');
+            this._setPanelHead(uiWin.node, 'ladder_win_title');
             if (uiWin.btnNext) uiWin.btnNext.active = false;
             if (uiWin.btnHome) uiWin.btnHome.active = true;
             return;
@@ -966,9 +776,9 @@ export class GameScene extends Component {
         const uiFail = this.uiManager.uiFail;
         if (!uiFail) return;
         uiFail.show(playerScore, aiScore, duration, I18n.t('game_exit'));
-        this._setPanelKey(uiFail.level, 'LevelKey', 'pve_your_score');
-        this._setPanelKey(uiFail.score, 'ScoreKey', 'pve_ai_score');
-        this._setPanelHead(uiFail.node, 'pve_lose_title');
+        this._setPanelKey(uiFail.level, 'LevelKey', 'ladder_your_score');
+        this._setPanelKey(uiFail.score, 'ScoreKey', 'ladder_ai_score');
+        this._setPanelHead(uiFail.node, 'ladder_lose_title');
         if (uiFail.btnRetry) uiFail.btnRetry.active = false;
         if (uiFail.btnRank) uiFail.btnRank.active = false;
         if (uiFail.btnHome) uiFail.btnHome.active = true;
@@ -1209,7 +1019,7 @@ export class GameScene extends Component {
         if (this.gameLogic?.isValid) {
             this.gameLogic.uiTapBlocker = null;
             this.gameLogic.onShotLaunch = null;
-            this.gameLogic.pve = null;
+            this.gameLogic.ladder = null;
         }
         if (this.tutorialManager?.isValid) this.tutorialManager.onLayoutChanged = null;
     }
@@ -1221,9 +1031,9 @@ export class GameScene extends Component {
             this._debugPanel.active = !this._debugPanel.active;
         }
 
-        // PVE：T 键切换硬币上的 A/B/C 属性标签（仅开发环境）
-        if (event.keyCode === KeyCode.KEY_T && this._pve) {
-            this._pve.toggleCoinTypes();
+        // 天梯：T 键切换硬币上的 A/B/C 属性标签（仅开发环境）
+        if (event.keyCode === KeyCode.KEY_T && this._ladder) {
+            this._ladder.toggleCoinTypes();
         }
 
         // 数字键 1-9：读取 memes.json 配置并切换所有硬币贴图/音效
@@ -1283,8 +1093,8 @@ export class GameScene extends Component {
             }
             this._memesConfig = (data as any) ?? {};
             CoinController.setMemesConfig(this._memesConfig);
-            // 关卡模式的硬币在生成时已按 class 应用；天梯模式硬币没有 class，统一使用开局 coinId
-            if (!LevelManager.getCurrent() || GameScene.mode === GameMode.Ladder) {
+            // 关卡模式的硬币在生成时已按 class 应用；无 level（天梯/随机）时统一使用开局 coinId
+            if (!LevelManager.getCurrent()) {
                 this._applyCoinConfig(this.coinId);
             }
         });

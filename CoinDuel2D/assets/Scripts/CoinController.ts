@@ -389,14 +389,14 @@ export class CoinController extends Component {
         this._dragArrowSprite = null;
     }
 
-    /** 是否正在拖拽（PVE 回合超时需要判断/取消蓄力）。 */
+    /** 是否正在拖拽（天梯回合超时需要判断/取消蓄力）。 */
     public get isDragging(): boolean {
         return this._isDragging;
     }
 
     /**
      * 取消当前蓄力：不发车，硬币留在原处并恢复物理。
-     * PVE 回合超时由 PveManager 调用。
+     * 天梯回合超时由 LadderManager 调用。
      */
     public cancelDrag(): void {
         if (!this._isDragging) return;
@@ -473,10 +473,10 @@ export class CoinController extends Component {
     }
 
     private _onPointerDown(event: EventTouch): void {
-        // PVE：只有玩家自己的发射硬币、且轮到自己时可拖。不能走下面的
+        // 天梯：只有玩家自己的发射硬币、且轮到自己时可拖。不能走下面的
         // 「等待中自救解锁」分支，否则 AI 回合或 AI 硬币也能被玩家操作。
-        if (this._gameLogic?.pve
-            && (!this._allowedOperation || !this._gameLogic.pveCanPlayerLaunch(this.node))) return;
+        if (this._gameLogic?.ladder
+            && (!this._allowedOperation || !this._gameLogic.ladderCanPlayerLaunch(this.node))) return;
         if (!this._allowedOperation) {
             // 出手后 GameLogic 会锁住全部硬币，只解锁「被击中的下一枚」。
             // 只有尚未指定下一枚时，才允许在 WAITING_PLAYER 阶段自救解锁；
@@ -557,8 +557,8 @@ export class CoinController extends Component {
         if (coinGroup) {
             for (const child of coinGroup.children) {
                 if (child === this.node) continue;
-                // PVE：对方的发射硬币不是得分目标，不要给绿色可打击高亮。
-                if (this._gameLogic?.pve?.isLauncher(child)) continue;
+                // 天梯：对方的发射硬币不是得分目标，不要给绿色可打击高亮。
+                if (this._gameLogic?.ladder?.isLauncher(child)) continue;
                 const ctrl = child.getComponent(CoinController);
                 if (ctrl) ctrl.showTargetable(true);
             }

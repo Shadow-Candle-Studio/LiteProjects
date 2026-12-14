@@ -44,7 +44,7 @@
         "subViewHeight": 500,
         "subViewDuration": 2
     },
-    "pve": {
+    "ladder": {
         "turnSeconds": 10,
         "publicCoinCount": 9,
         "aiAccuracy": 0.7,

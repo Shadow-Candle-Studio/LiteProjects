@@ -46,8 +46,8 @@ export interface HitEffectManagerConfig {
     subViewDuration: number;
 }
 
-/** PVE 模式配置 */
-export interface PveConfig {
+/** 天梯模式配置 */
+export interface LadderConfig {
     /** 每回合限时（秒） */
     turnSeconds: number;
     /** 场上公共硬币数量 */
@@ -71,7 +71,7 @@ export interface GameConfig {
     gameLogic: GameLogicConfig;
     tableController: TableControllerConfig;
     hitEffectManager: HitEffectManagerConfig;
-    pve?: PveConfig;
+    ladder?: LadderConfig;
 }
 
 /**
@@ -114,8 +114,8 @@ export class ConfigManager {
         return ConfigManager._config?.hitEffectManager ?? null;
     }
 
-    /** 获取 PVE 配置 */
-    static getPveConfig(): PveConfig | null {
-        return ConfigManager._config?.pve ?? null;
+    /** 获取天梯配置 */
+    static getLadderConfig(): LadderConfig | null {
+        return ConfigManager._config?.ladder ?? null;
     }
 }

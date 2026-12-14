@@ -33,12 +33,12 @@ enum GamePhase {
 }
 
 /**
- * PVE 模式运行时接口。
+ * 天梯模式运行时接口。
  *
- * GameLogic 在 PVE 下不再走「A 打 B、A 消失、下一发用 B」的常规结算，
+ * GameLogic 在天梯下不再走「A 打 B、A 消失、下一发用 B」的常规结算，
  * 而是把碰撞归类（发射硬币 / 公共硬币）和结算交给模式控制器。
  */
-export interface IPveRuntime {
+export interface ILadderRuntime {
     /** 是否是双方持久存在的发射硬币 */
     isLauncher(node: Node): boolean;
     /** 是否仍是场上的公共硬币 */
@@ -212,18 +212,13 @@ export class GameLogic extends Component {
     /** 教程管理器引用（由 GameScene 注入，可为 null） */
     public tutorialManager: TutorialManager | null = null;
 
-    /**
-     * 天梯模式：任何失敗的擊打（空揮 / 掉落 / 撞多枚）在物理停止後
-     * 直接結算失敗面板，不進入點擊倒流流程。
-     */
-    public failImmediately: boolean = false;
     /** Stage Mode only: tint and scale aim dots by soft / medium / strong shot power. */
     public enablePowerAimFeedback: boolean = false;
     /** Stage Mode only: stop aiming dots at the first static blocker obstacle. */
     public enableObstacleAimLine: boolean = false;
 
-    /** 非空时表示当前是 PVE 模式，结算与碰撞归类交给它处理。 */
-    public pve: IPveRuntime | null = null;
+    /** 非空时表示当前是天梯模式，结算与碰撞归类交给它处理。 */
+    public ladder: ILadderRuntime | null = null;
 
     /** 教程模式下是否允许拖动这枚硬币 */
     public canLaunchCoin(coin: Node): boolean {
@@ -1390,12 +1385,12 @@ export class GameLogic extends Component {
         const nodeA = a.node;
         const nodeB = b.node;
 
-        // PVE 属性相克：任意两枚硬币的接触都要处理（不只限当前发射硬币），
+        // 天梯 属性相克：任意两枚硬币的接触都要处理（不只限当前发射硬币），
         // 这样被撞飞的硬币再去撞下一枚时也能触发连锁效果。
-        if (this.pve?.onCoinCollision
+        if (this.ladder?.onCoinCollision
             && nodeA.getComponent(CoinController)
             && nodeB.getComponent(CoinController)) {
-            this.pve.onCoinCollision(nodeA, nodeB);
+            this.ladder.onCoinCollision(nodeA, nodeB);
         }
 
         // 任意硬币碰撞：检查是否有炸弹硬币被撞击并激活
@@ -1413,11 +1408,11 @@ export class GameLogic extends Component {
         if (nodeA !== this._activeShotCoin && nodeB !== this._activeShotCoin) return;
         if (this._hitCoinsThisShot.has(otherNode)) return;
 
-        // PVE：撞到双方那枚持久发射硬币只算物理碰撞，不计分也不播打击反馈；
+        // 天梯：撞到双方那枚持久发射硬币只算物理碰撞，不计分也不播打击反馈；
         // 只有撞到公共硬币才算命中。
-        if (this.pve) {
-            if (this.pve.isLauncher(otherNode)) return;
-            if (!this.pve.isPublic(otherNode)) return;
+        if (this.ladder) {
+            if (this.ladder.isLauncher(otherNode)) return;
+            if (!this.ladder.isPublic(otherNode)) return;
         }
 
         // 假幣誘餌：高速穿過 + 紙屑，不算命中
@@ -1783,8 +1778,8 @@ export class GameLogic extends Component {
             return;
         }
 
-        // PVE 是内置模式：不运行社区 Mod 的 tick，避免第三方规则误判胜负。
-        if (!this.pve) this._mod?.tick(deltaTime);
+        // 天梯 是内置模式：不运行社区 Mod 的 tick，避免第三方规则误判胜负。
+        if (!this.ladder) this._mod?.tick(deltaTime);
 
         // 1. 桌面边界反弹（含缺口侧边）
         // 必须先夹回墙内再判定坠落：墙本身没有物理碰撞体，全靠这里做位置约束。
@@ -2302,9 +2297,9 @@ export class GameLogic extends Component {
     private processResult() {
         console.log(">>> 物理静止，开始结算逻辑 <<<");
 
-        // ── PVE 模式：交给模式控制器结算（公共硬币移除 / 计分 / 换人） ──
-        if (this.pve) {
-            this.pve.onShotSettled();
+        // ── 天梯 模式：交给模式控制器结算（公共硬币移除 / 计分 / 换人） ──
+        if (this.ladder) {
+            this.ladder.onShotSettled();
             return;
         }
 
@@ -2361,10 +2356,6 @@ export class GameLogic extends Component {
 
         // 失敗不開結算面板：點一下就把這一拍還原。
         if (this.coinFallCount > 0) {
-            if (this.failImmediately) {
-                this._handleGameOver();
-                return;
-            }
             const fallen = this._foulCoin ?? this._activeShotCoin;
             this._failHints?.explainFall(
                 this.coinGroup,
@@ -2378,10 +2369,6 @@ export class GameLogic extends Component {
 
         switch (this.coinHitCount) {
             case 0: {
-                if (this.failImmediately) {
-                    this._handleGameOver();
-                    return;
-                }
                 const shot = this._activeShotCoin;
                 this._failHints?.explain(this.coinGroup, shot?.position.x ?? 0, shot?.position.y ?? 0, 0, null, shot);
                 this._armTapRestart();
@@ -2429,10 +2416,6 @@ export class GameLogic extends Component {
             }
 
             default: {
-                if (this.failImmediately) {
-                    this._handleGameOver();
-                    return;
-                }
                 const hem = this.hitEffectManager;
                 const coin = this._foulCoin;
                 const shot = this._activeShotCoin;
@@ -2718,7 +2701,7 @@ export class GameLogic extends Component {
         SoundManager.instance?.stopDragDirectionLoop();
         SoundManager.instance?.playGameOver();
         const duration = Math.floor((Date.now() - this._gameStartTime) / 1000);
-        if (this.score > 0 && !this.pve) {
+        if (this.score > 0 && !this.ladder) {
             Leaderboard.addEntry(this.score, duration);
         }
         this._setCoinsInteraction(false);
@@ -2743,7 +2726,7 @@ export class GameLogic extends Component {
         SoundManager.instance?.stopDragDirectionLoop();
         this._setCoinsInteraction(false);
         const duration = Math.floor((Date.now() - this._gameStartTime) / 1000);
-        if (this.score > 0 && !this.pve) {
+        if (this.score > 0 && !this.ladder) {
             Leaderboard.addEntry(this.score, duration);
         }
         this.onGameWin?.(duration);
@@ -2810,7 +2793,7 @@ export class GameLogic extends Component {
 
         this.hitEffectManager?.onLaunch(coin, this);
         this.onShotLaunch?.(coin);
-        this.pve?.onShotLaunched?.(coin);
+        this.ladder?.onShotLaunched?.(coin);
         this._modShotCount++;
         this._mod?.onShotFired({
             coin,
@@ -2873,8 +2856,8 @@ export class GameLogic extends Component {
         this.coinFallCount = 0;
         this._fallen.clear();
         this._hitCoinsThisShot.clear();
-        if (this.pve) {
-            // PVE 由模式控制器只解锁当前出手的那一枚硬币；
+        if (this.ladder) {
+            // 天梯 由模式控制器只解锁当前出手的那一枚硬币；
             // 不要全员解锁，也不要给「第一枚硬币」套上局内光环。
             this._captureShot();
         } else {
@@ -2893,25 +2876,25 @@ export class GameLogic extends Component {
         this.tutorialManager?.resetIdleTimer();
     }
 
-    /** PVE：当前这一发直接撞到的硬币（结算前读取，只有公共硬币会进来）。 */
-    public get pveHitCoins(): Node[] {
+    /** 天梯：当前这一发直接撞到的硬币（结算前读取，只有公共硬币会进来）。 */
+    public get ladderHitCoins(): Node[] {
         return Array.from(this._hitCoinsThisShot).filter((node) => node?.isValid);
     }
 
-    /** PVE：玩家得分。AI 得分由模式控制器自行记录。 */
-    public addPveScore(points: number): void {
+    /** 天梯：玩家得分。AI 得分由模式控制器自行记录。 */
+    public addLadderScore(points: number): void {
         if (!points) return;
         this.score += points;
         this.onScoreUpdate?.(this.score, 1);
     }
 
-    /** PVE：玩家是否能直接拖动这枚硬币（AI 回合 / AI 硬币均为 false）。 */
-    public pveCanPlayerLaunch(coin: Node): boolean {
-        if (!this.pve) return true;
-        return this.pve.canPlayerLaunch ? this.pve.canPlayerLaunch(coin) : true;
+    /** 天梯：玩家是否能直接拖动这枚硬币（AI 回合 / AI 硬币均为 false）。 */
+    public ladderCanPlayerLaunch(coin: Node): boolean {
+        if (!this.ladder) return true;
+        return this.ladder.canPlayerLaunch ? this.ladder.canPlayerLaunch(coin) : true;
     }
 
-    /** PVE：只允许指定硬币被拖动（传 null 全部禁用）。 */
+    /** 天梯：只允许指定硬币被拖动（传 null 全部禁用）。 */
     public setOnlyCoinInteractive(coin: Node | null): void {
         if (!this.coinGroup) return;
         for (const child of this.coinGroup.children) {
@@ -2925,8 +2908,8 @@ export class GameLogic extends Component {
         }
     }
 
-    /** PVE：交出本局结果。玩家胜走胜利面板，AI 胜走失败面板。 */
-    public endPveRound(playerWon: boolean): void {
+    /** 天梯：交出本局结果。玩家胜走胜利面板，AI 胜走失败面板。 */
+    public endLadderRound(playerWon: boolean): void {
         if (playerWon) this._handleGameWin();
         else this._handleGameOver();
     }

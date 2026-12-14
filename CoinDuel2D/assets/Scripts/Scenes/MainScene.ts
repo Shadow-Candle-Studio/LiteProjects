@@ -12,7 +12,6 @@ import { GameMode, GameScene } from './GameScene';
 import { MemeRewardPopup } from '../UI/MemeRewardPopup';
 import { ScreenFit } from '../UI/ScreenFit';
 import { JuiceKit } from '../UI/JuiceKit';
-import { LadderStatusChip } from '../UI/LadderStatusChip';
 const { ccclass, property } = _decorator;
 
 @ccclass('MainScene')
@@ -21,8 +20,6 @@ export class MainScene extends Component {
     public btnLevels: Button | null = null;
     @property(Button)
     public btnLadder: Button | null = null;
-    @property(Button)
-    public btnPVE: Button | null = null;
     @property(Button)
     public btnPVP: Button | null = null;
     @property(Label)
@@ -59,14 +56,9 @@ export class MainScene extends Component {
                     ?? this.node.parent?.getChildByName('Logo') ?? null;
             }
             if (!this.menuLayout.buttons || this.menuLayout.buttons.length === 0) {
-                const stack = [this.btnLevels?.node, this.btnLadder?.node, this.btnPVE?.node, this.btnPVP?.node]
+                const stack = [this.btnLevels?.node, this.btnLadder?.node, this.btnPVP?.node]
                     .filter((n): n is Node => !!n);
                 if (stack.length) this.menuLayout.buttons = stack;
-            }
-            // A pre-wired buttons array from a future scene edit must still include PVE.
-            const wiredButtons = this.menuLayout.buttons ?? [];
-            if (this.btnPVE?.node && wiredButtons.indexOf(this.btnPVE.node) < 0) {
-                this.menuLayout.buttons = [...wiredButtons, this.btnPVE.node];
             }
             // The Codex entry is part of the same stack, so one layout owns all spacing
             // and it can never land on the update label or another button.
@@ -78,8 +70,6 @@ export class MainScene extends Component {
         }
         UITweens.tuneButtons(this.node.parent ?? this.node);
         if (JuiceKit.isRelease) JuiceKit.stripDebugOverlays(director.getScene());
-        // Stakes visible before the run: streak → next bank milestone · wins to pity.
-        LadderStatusChip.attach(this.btnLadder?.node ?? null);
 
         if (this.btnLevels?.node) {
             this.btnLevels.node.on(Button.EventType.CLICK, () => {
@@ -110,15 +100,6 @@ export class MainScene extends Component {
                 if (UITweens.isNavigating) return;
                 UITweens.squashStretch(this.btnLadder!.node);
                 GameScene.mode = GameMode.Ladder;
-                LevelManager.clear();
-                UITweens.coinWipe(this.node, () => director.loadScene('game'));
-            }, this);
-        }
-        if (this.btnPVE?.node) {
-            this.btnPVE.node.on(Button.EventType.CLICK, () => {
-                if (UITweens.isNavigating) return;
-                UITweens.squashStretch(this.btnPVE!.node);
-                GameScene.mode = GameMode.PVE;
                 LevelManager.clear();
                 UITweens.coinWipe(this.node, () => director.loadScene('game'));
             }, this);
@@ -237,8 +218,6 @@ export class MainScene extends Component {
         const textMap: Record<string, string> = {
             '闯关模式': 'main_level_mode',
             '天梯模式': 'main_ladder_mode',
-            '人机对战': 'main_pve_mode',
-            'PVE': 'main_pve_mode',
             '对战模式': 'main_pvp_mode',
         };
 
@@ -260,7 +239,6 @@ export class MainScene extends Component {
     private showMenus(e:boolean){
         if (this.btnLevels?.node) this.btnLevels.node.active = e;
         if (this.btnLadder?.node) this.btnLadder.node.active = e;
-        if (this.btnPVE?.node) this.btnPVE.node.active = e;
         // Keep PVP hidden until ready — never leave a half-visible wrong menu.
         if (this.btnPVP?.node) this.btnPVP.node.active = false;
         // Re-flow after visibility changes so gaps never leave a hole.

@@ -23,7 +23,7 @@ import { SoundManager } from '../SoundManager';
 
 const { ccclass, property } = _decorator;
 
-export interface PveOptions {
+export interface LadderOptions {
     turnSeconds?: number;
     publicCoinCount?: number;
     aiAccuracy?: number;
@@ -34,10 +34,10 @@ export interface PveOptions {
     showCoinTypes?: boolean;
 }
 
-type PveSide = 'player' | 'ai';
-type PveState = PveSide | 'resolving' | 'ended';
+type LadderSide = 'player' | 'ai';
+type LadderState = LadderSide | 'resolving' | 'ended';
 /** 硬币属性：A 克 B，B 克 C，C 克 A */
-export type PveCoinType = 'A' | 'B' | 'C';
+export type LadderCoinType = 'A' | 'B' | 'C';
 
 /** 连锁时同一枚硬币被多次修正时的速度上限，避免物理数值失控。 */
 const MAX_TYPE_SPEED = 2400;
@@ -48,24 +48,24 @@ interface PendingMomentum {
 }
 
 /**
- * PVE 模式控制器（玩家 vs AI，轮流弹射）。
+ * 天梯 模式控制器（玩家 vs AI，轮流弹射）。
  *
  * 规则：
  * - 双方各有一枚「发射硬币」，这枚硬币不会消失，也不会被替换；每次轮到自己时
  *   从它当前停留的位置再次发射。
  * - 场上有固定数量的公共硬币。一发中直接或间接碰到的公共硬币都会消失，
  *   发射方每枚 +1 分。
- * - 双方轮流出手，每回合限时（默认 10 秒，可在 config.json 的 pve 段配置）。
+ * - 双方轮流出手，每回合限时（默认 10 秒，可在 config.json 的 ladder 段配置）。
  *   超时（包括正在蓄力时超时）会取消蓄力并换人。
  * - 谁击落场上最后一枚公共硬币，谁获胜。
  * - AI 发射硬币和公共硬币带 A/B/C 属性并参与相克；玩家发射硬币没有属性，
  *   打击别人或被击打都不会因相克产生速度变化。
  *
- * 该类同时实现 GameLogic 的 PVE 接口（isLauncher / isPublic / onShotSettled），
+ * 该类同时实现 GameLogic 的 天梯 接口（isLauncher / isPublic / onShotSettled），
  * 由 GameLogic 在碰撞与结算时回调。
  */
-@ccclass('PveManager')
-export class PveManager extends Component {
+@ccclass('LadderManager')
+export class LadderManager extends Component {
     @property({ tooltip: '每回合限时（秒）' })
     public turnSeconds: number = 10;
 
@@ -96,7 +96,7 @@ export class PveManager extends Component {
     private _aiCoin: Node | null = null;
     private _publicCoins: Node[] = [];
     /** 每枚硬币的属性（发射硬币 + 公共硬币） */
-    private _coinTypes = new Map<Node, PveCoinType>();
+    private _coinTypes = new Map<Node, LadderCoinType>();
     /** 调试用的 A/B/C 标签节点 */
     private _typeTags: Node[] = [];
     /** 碰撞回调里记录、下一帧物理结算后统一施加的速度修正 */
@@ -105,8 +105,8 @@ export class PveManager extends Component {
     private _shotHitPublicCoins = new Set<Node>();
     private _playerScore = 0;
     private _aiScore = 0;
-    private _currentSide: PveSide = 'player';
-    private _state: PveState = 'ended';
+    private _currentSide: LadderSide = 'player';
+    private _state: LadderState = 'ended';
     private _timeLeft = 0;
     /** 每次换回合 / 结算都会 +1，过期的定时回调直接失效。 */
     private _turnToken = 0;
@@ -123,7 +123,7 @@ export class PveManager extends Component {
 
     // ── 供 GameScene 使用 ────────────────────────────────────────────────
 
-    public configure(opts: PveOptions | null | undefined): void {
+    public configure(opts: LadderOptions | null | undefined): void {
         if (!opts) return;
         if (typeof opts.turnSeconds === 'number') this.turnSeconds = opts.turnSeconds;
         if (typeof opts.publicCoinCount === 'number') this.publicCoinCount = opts.publicCoinCount;
@@ -148,7 +148,7 @@ export class PveManager extends Component {
     public setup(gl: GameLogic): boolean {
         if (this._started) return true;
         if (!gl?.coinPrefab) {
-            console.warn('[PVE] GameLogic.coinPrefab 未设置，无法建立 PVE 桌面');
+            console.warn('[天梯] GameLogic.coinPrefab 未设置，无法建立 天梯 桌面');
             return false;
         }
         this._started = true;
@@ -186,7 +186,7 @@ export class PveManager extends Component {
         this.setShowCoinTypes(!this.showCoinTypes);
     }
 
-    // ── GameLogic PVE 接口 ───────────────────────────────────────────────
+    // ── GameLogic 天梯 接口 ───────────────────────────────────────────────
 
     /** 是否是双方那枚「不会消失」的发射硬币。 */
     public isLauncher(node: Node): boolean {
@@ -276,7 +276,7 @@ export class PveManager extends Component {
             : { hitter: b, target: a };
     }
 
-    private _beats(attacker: PveCoinType, defender: PveCoinType): boolean {
+    private _beats(attacker: LadderCoinType, defender: LadderCoinType): boolean {
         return (attacker === 'A' && defender === 'B')
             || (attacker === 'B' && defender === 'C')
             || (attacker === 'C' && defender === 'A');
@@ -332,7 +332,7 @@ export class PveManager extends Component {
         // 直接命中（GameLogic 记录的当前发射硬币首次碰撞）+
         // 间接命中（连锁碰撞中所有接触过的公共硬币）合并去重。
         const hitSet = new Set<Node>();
-        for (const coin of this._gl.pveHitCoins) {
+        for (const coin of this._gl.ladderHitCoins) {
             if (coin && coin.isValid && coin.active && this.isPublic(coin)) hitSet.add(coin);
         }
         for (const coin of this._shotHitPublicCoins) {
@@ -346,7 +346,7 @@ export class PveManager extends Component {
         if (hits.length > 0) {
             if (side === 'player') {
                 this._playerScore += hits.length;
-                this._gl.addPveScore(hits.length);
+                this._gl.addLadderScore(hits.length);
             } else {
                 this._aiScore += hits.length;
             }
@@ -394,7 +394,7 @@ export class PveManager extends Component {
         }
     }
 
-    private _beginTurn(side: PveSide): void {
+    private _beginTurn(side: LadderSide): void {
         if (this._state === 'ended' || !this._gl) return;
 
         // 新回合开始，清掉上一发可能残留的碰撞记录。
@@ -469,7 +469,7 @@ export class PveManager extends Component {
         this._state = 'ended';
         this._turnToken++;
         this.setHudVisible(false);
-        this._gl?.endPveRound(playerWon);
+        this._gl?.endLadderRound(playerWon);
     }
 
     // ── 桌面搭建 ────────────────────────────────────────────────────────
@@ -488,8 +488,8 @@ export class PveManager extends Component {
 
         this._playerCoin = gl.spawnCoinAt(prefab, 0, playerY, radius);
         this._aiCoin = gl.spawnCoinAt(prefab, 0, aiY, radius);
-        this._tagLauncher(this._playerCoin, I18n.t('pve_you'), new Color(90, 180, 255, 255));
-        this._tagLauncher(this._aiCoin, I18n.t('pve_ai'), new Color(255, 110, 110, 255));
+        this._tagLauncher(this._playerCoin, I18n.t('ladder_you'), new Color(90, 180, 255, 255));
+        this._tagLauncher(this._aiCoin, I18n.t('ladder_ai'), new Color(255, 110, 110, 255));
 
         const maxX = Math.min(tableW / 2 - wall - radius - 16, 300);
         const maxY = Math.min(tableH / 2 - wall - radius - 60, 120);
@@ -505,7 +505,7 @@ export class PveManager extends Component {
             this._publicCoins.push(gl.spawnCoinAt(prefab, pos.x, pos.y, radius));
         }
 
-        // 统一使用配置的滑动阻尼（PVE 不走 _setCoinsInteraction 的全员解锁流程）。
+        // 统一使用配置的滑动阻尼（天梯 不走 _setCoinsInteraction 的全员解锁流程）。
         const all = [this._playerCoin, this._aiCoin, ...this._publicCoins];
         // 玩家硬币没有属性：不进入类型表、不显示 A/B/C；AI 发射硬币和公共硬币正常分配。
         const typedCoins = [this._aiCoin, ...this._publicCoins];
@@ -520,8 +520,8 @@ export class PveManager extends Component {
 
     /** 把 A/B/C 洗牌后平均分给 AI 发射硬币和公共硬币，保证三种属性都会出现。 */
     private _assignCoinTypes(coins: Node[]): void {
-        const base: PveCoinType[] = ['A', 'B', 'C'];
-        const bag: PveCoinType[] = [];
+        const base: LadderCoinType[] = ['A', 'B', 'C'];
+        const bag: LadderCoinType[] = [];
         while (bag.length < coins.length) bag.push(...base);
         for (let i = bag.length - 1; i > 0; i--) {
             const j = Math.floor(Math.random() * (i + 1));
@@ -535,8 +535,8 @@ export class PveManager extends Component {
     }
 
     /** 在硬币正中叠一个字母标签；由 showCoinTypes 开关控制显隐。 */
-    private _addTypeBadge(coin: Node, type: PveCoinType): void {
-        const tag = new Node('PveType');
+    private _addTypeBadge(coin: Node, type: LadderCoinType): void {
+        const tag = new Node('LadderType');
         tag.layer = coin.layer;
         coin.addChild(tag);
         tag.setPosition(0, 0, 0);
@@ -561,7 +561,7 @@ export class PveManager extends Component {
         this._typeTags.push(tag);
     }
 
-    private _typeColor(type: PveCoinType): Color {
+    private _typeColor(type: LadderCoinType): Color {
         if (type === 'A') return new Color(255, 120, 105, 255);
         if (type === 'B') return new Color(125, 235, 150, 255);
         return new Color(130, 190, 255, 255);
@@ -613,7 +613,7 @@ export class PveManager extends Component {
         const sprite = CoinController.getCoinSprite(coin);
         if (sprite) sprite.color = color;
 
-        const tag = new Node('PveTag');
+        const tag = new Node('LadderTag');
         tag.layer = coin.layer;
         coin.addChild(tag);
         tag.setPosition(0, (this._gl?.coinRadius ?? 32) + 22, 0);
@@ -675,7 +675,7 @@ export class PveManager extends Component {
         const uiCanvas = director.getScene()?.getChildByName('UICanvas');
         if (!uiCanvas?.isValid) return;
 
-        const root = new Node('PVE_HUD');
+        const root = new Node('Ladder_HUD');
         root.layer = uiCanvas.layer;
         uiCanvas.addChild(root);
         // 放在 UIManager 之下：正常 HUD 与退出/胜负弹窗都盖在它上面。
@@ -730,7 +730,7 @@ export class PveManager extends Component {
     private _refreshHud(): void {
         if (!this._scoreLabel || !this._statusLabel) return;
 
-        const scoreText = I18n.t('pve_score', {
+        const scoreText = I18n.t('ladder_score', {
             player: this._playerScore,
             ai: this._aiScore,
             left: this._publicCoins.length,
@@ -749,8 +749,8 @@ export class PveManager extends Component {
         }
 
         const turn = this._currentSide === 'player'
-            ? I18n.t('pve_your_turn')
-            : I18n.t('pve_ai_turn');
+            ? I18n.t('ladder_your_turn')
+            : I18n.t('ladder_ai_turn');
         const time = Math.max(0, this._timeLeft);
         const statusText = `${turn} · ${time.toFixed(1)}s`;
         if (statusText !== this._lastStatusText) {
