@@ -193,6 +193,8 @@ export class GameScene extends Component {
         UITweens.tuneButtons(this.uiManager.node);
         // 天梯模式：任何失敗擊打在物理停止後直接彈出失敗面板
         this.gameLogic.failImmediately = GameScene.mode === GameMode.Ladder;
+        this.gameLogic.enablePowerAimFeedback = false;
+        this.gameLogic.enableObstacleAimLine = false;
         this.gameLogic.score = 0;
         this.uiManager.setScore(0);
 
@@ -247,6 +249,10 @@ export class GameScene extends Component {
                     if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
                         this.tutorialManager?.skipTutorial();
+                        if (this.gameLogic) {
+                            this.gameLogic.enablePowerAimFeedback = false;
+                            this.gameLogic.enableObstacleAimLine = false;
+                        }
                         this.startNewRound();
                         return;
                     }
@@ -256,6 +262,16 @@ export class GameScene extends Component {
                     if (!levelData && explicitMod && mod?.level && Array.isArray(mod.level.coins)) {
                         LevelManager.setScratchLevel(mod.level as never);
                         levelData = LevelManager.getCurrent();
+                    }
+                    const enableStageAim = GameLogic.shouldEnableStageAimFeedback(
+                        GameScene.mode === GameMode.Level,
+                        !!levelData,
+                        LevelManager.isScratchPack(),
+                        explicitMod,
+                    );
+                    if (this.gameLogic) {
+                        this.gameLogic.enablePowerAimFeedback = enableStageAim;
+                        this.gameLogic.enableObstacleAimLine = enableStageAim;
                     }
                     if (levelData) {
                         this._levelFiles = LevelManager.getLevelFiles();
@@ -767,6 +783,10 @@ export class GameScene extends Component {
     private startNewRound(){
         this._hideRewardPopup();
         if (this.gameLogic?.isValid) this.gameLogic.enabled = true;
+        if (this.gameLogic) {
+            this.gameLogic.enablePowerAimFeedback = false;
+            this.gameLogic.enableObstacleAimLine = false;
+        }
         // 删除现存硬币与场上道具（障碍物/陷阱）
         this.clearCoins();
         this.gameLogic.clearProps();
@@ -1002,6 +1022,7 @@ export class GameScene extends Component {
                 sourceCoinIndex: drag.source,
                 targetCoinIndex: drag.target,
                 isFinal: drag.final === true,
+                powerFeedback: drag.powerFeedback === true,
             });
         }
 
@@ -1013,6 +1034,16 @@ export class GameScene extends Component {
         if (!data) {
             this.startNewRound();
             return;
+        }
+        const enableStageAim = GameLogic.shouldEnableStageAimFeedback(
+            GameScene.mode === GameMode.Level,
+            true,
+            LevelManager.isScratchPack(),
+            ModAutoBoot.hasExplicitModQuery(),
+        );
+        if (this.gameLogic) {
+            this.gameLogic.enablePowerAimFeedback = enableStageAim;
+            this.gameLogic.enableObstacleAimLine = enableStageAim;
         }
         this._hideRewardPopup();
         this.clearCoins();

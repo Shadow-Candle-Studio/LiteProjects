@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, Color, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, view } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, Color, Graphics, Sprite, SpriteFrame, Texture2D, RigidBody2D, ERigidBody2DType, PhysicsSystem2D, Contact2DType, Collider2D, UITransform, CircleCollider2D, AnimationComponent, Camera, EventMouse, EventTouch, Prefab, instantiate, Tween, tween, input, Input, AudioClip, view } from 'cc';
 import { Bomb } from './Effects/Bomb';
 import { BombCoinMarker } from './BombCoinMarker';
 import { MudController } from './Effects/MudController';
@@ -16,6 +16,7 @@ import './Behaviors/KnockbackBehavior';
 import { AssetSyncManager } from './Meme/AssetSyncManager';
 import { RunProgressionManager } from './RunProgressionManager';
 import { FailureAnalysisManager } from './FailureAnalysisManager';
+import type { FailCardRect } from './FailureAnalysisManager';
 import { WorldStatsDisplay } from './WorldStatsDisplay';
 import { FakeCoinDecoy } from './FakeCoinDecoy';
 import { GameLogicInterpreter, ModRuntimeHost } from './Mod/GameLogicInterpreter';
@@ -184,6 +185,9 @@ export class GameLogic extends Component {
     /** 瞄准线圆点对象池 */
     private _aimDots: Node[] = [];
     private _aimDotIdx: number = 0;
+    /** Ghost Coin 预览节点与绘图组件 */
+    private _ghostCoin: Node | null = null;
+    private _ghostCoinGfx: Graphics | null = null;
     /** 圆点共用的白色 spriteFrame（启动时创建） */
     private _dotFrame: SpriteFrame | null = null;
 
@@ -213,6 +217,10 @@ export class GameLogic extends Component {
      * 直接結算失敗面板，不進入點擊倒流流程。
      */
     public failImmediately: boolean = false;
+    /** Stage Mode only: tint and scale aim dots by soft / medium / strong shot power. */
+    public enablePowerAimFeedback: boolean = false;
+    /** Stage Mode only: stop aiming dots at the first static blocker obstacle. */
+    public enableObstacleAimLine: boolean = false;
 
     /** 非空时表示当前是 PVE 模式，结算与碰撞归类交给它处理。 */
     public pve: IPveRuntime | null = null;
@@ -231,14 +239,612 @@ export class GameLogic extends Component {
     /** 设置拖拽距离（由 CoinController 每帧更新），委托给 HitEffectManager */
     public setDragDistance(dist: number): void {
         this.hitEffectManager?.setDragDistance(dist);
+        this.tutorialManager?.onDragPowerChanged(dist, this.velocityFactor);
+    }
+
+    /** Enable aim enhancements only for normal campaign Stage Mode (never Ladder, Scratch, or explicit mods). */
+    public static shouldEnableStageAimFeedback(
+        isLevelMode: boolean,
+        hasLevelData: boolean,
+        isScratchPack: boolean,
+        hasExplicitModQuery: boolean,
+    ): boolean {
+        return isLevelMode && hasLevelData && !isScratchPack && !hasExplicitModQuery;
+    }
+
+    /** Classify a drag length into soft, medium, or strong power bands from existing launch scaling. */
+    public static computeLaunchPowerProfile(dragLength: number, velocityFactor: number): {
+        tier: 'soft' | 'medium' | 'strong';
+        ratio: number;
+        launchSpeed: number;
+        color: [number, number, number];
+        dotSize: number;
+        maxAlpha: number;
+    } {
+        const safeDrag = Number.isFinite(dragLength) ? Math.max(0, dragLength) : 0;
+        const safeFactor = Number.isFinite(velocityFactor) ? Math.max(0, velocityFactor) : 0;
+        const launchSpeed = safeDrag * safeFactor;
+        const fullPower = Math.max(1, safeFactor * 400);
+        const ratio = launchSpeed / fullPower;
+
+        if (ratio < 0.35) {
+            return {
+                tier: 'soft',
+                ratio,
+                launchSpeed,
+                color: [100, 225, 255],
+                dotSize: 5,
+                maxAlpha: 220,
+            };
+        }
+        if (ratio < 0.75) {
+            return {
+                tier: 'medium',
+                ratio,
+                launchSpeed,
+                color: [255, 225, 85],
+                dotSize: 6.5,
+                maxAlpha: 225,
+            };
+        }
+        return {
+            tier: 'strong',
+            ratio,
+            launchSpeed,
+            color: [255, 105, 70],
+            dotSize: 8,
+            maxAlpha: 240,
+        };
+    }
+
+    /** Nearest non-negative hit distance along a ray against an expanded circle, or null on miss. */
+    public static intersectRayCircle(
+        originX: number,
+        originY: number,
+        dirX: number,
+        dirY: number,
+        centerX: number,
+        centerY: number,
+        combinedRadius: number,
+        maxDistance: number,
+    ): number | null {
+        if (combinedRadius <= 0 || maxDistance < 0) return null;
+        const dLen = Math.hypot(dirX, dirY);
+        if (dLen < 1e-6) return null;
+        const ux = dirX / dLen;
+        const uy = dirY / dLen;
+
+        const ox = originX - centerX;
+        const oy = originY - centerY;
+        const b = ox * ux + oy * uy;
+        // Moving perpendicular or away from center never enters the obstacle forward along the ray.
+        if (b >= 0) return null;
+
+        const c = ox * ox + oy * oy - combinedRadius * combinedRadius;
+        if (c <= 0) return 0;
+
+        const disc = b * b - c;
+        if (disc <= 0) return null;
+
+        const t = -b - Math.sqrt(disc);
+        if (t < 0 || t > maxDistance) return null;
+        return t;
+    }
+
+    /** Find the earliest swept-circle obstacle contact within maxDistance along a segment. */
+    public static findEarliestObstacleHit(
+        originX: number,
+        originY: number,
+        dirX: number,
+        dirY: number,
+        maxDistance: number,
+        coinRadius: number,
+        obstacles: ReadonlyArray<{ x: number; y: number; radius: number }>,
+    ): {
+        distance: number;
+        x: number;
+        y: number;
+        obstacleX: number;
+        obstacleY: number;
+        obstacleRadius: number;
+    } | null {
+        if (!obstacles || obstacles.length === 0 || maxDistance < 0) return null;
+        const dLen = Math.hypot(dirX, dirY);
+        if (dLen < 1e-6) return null;
+        const ux = dirX / dLen;
+        const uy = dirY / dLen;
+
+        let bestT = Number.POSITIVE_INFINITY;
+        let bestObs: { x: number; y: number; radius: number } | null = null;
+        for (let i = 0; i < obstacles.length; i++) {
+            const obs = obstacles[i];
+            const combined = Math.max(0, coinRadius) + Math.max(0, obs.radius);
+            const t = GameLogic.intersectRayCircle(
+                originX,
+                originY,
+                ux,
+                uy,
+                obs.x,
+                obs.y,
+                combined,
+                maxDistance,
+            );
+            if (t !== null && t < bestT) {
+                bestT = t;
+                bestObs = obs;
+            }
+        }
+        if (!Number.isFinite(bestT) || !bestObs) return null;
+        return {
+            distance: bestT,
+            x: originX + ux * bestT,
+            y: originY + uy * bestT,
+            obstacleX: bestObs.x,
+            obstacleY: bestObs.y,
+            obstacleRadius: bestObs.radius,
+        };
+    }
+
+    /** Return true when the segment from A to B intersects or starts inside a circle. */
+    public static doesSegmentIntersectCircle(
+        ax: number,
+        ay: number,
+        bx: number,
+        by: number,
+        cx: number,
+        cy: number,
+        radius: number,
+    ): boolean {
+        if (radius <= 0) return false;
+        const abx = bx - ax;
+        const aby = by - ay;
+        const lenSq = abx * abx + aby * aby;
+        const t = lenSq > 1e-8
+            ? Math.max(0, Math.min(1, ((cx - ax) * abx + (cy - ay) * aby) / lenSq))
+            : 0;
+        const dx = ax + abx * t - cx;
+        const dy = ay + aby * t - cy;
+        return dx * dx + dy * dy <= radius * radius;
+    }
+
+    public static readonly WALL_BOUNCE_RESTITUTION = 0.7;
+    public static readonly PIXELS_PER_METER = 32;
+    public static readonly POST_WALL_AIM_LENGTH = 50;
+
+    /** Compute the aim center polyline together with reliable direct-shot contact data. */
+    public static computeAimPathWithContact(
+        fromX: number,
+        fromY: number,
+        dirX: number,
+        dirY: number,
+        aimLength: number,
+        limitX: number,
+        limitY: number,
+        gapHalf: number,
+        hitsGap: (edge: number, coord: number, gapHalf: number) => boolean,
+        obstacles: ReadonlyArray<{ x: number; y: number; radius: number }>,
+        coinRadius: number,
+        options?: {
+            wallRestitution?: number;
+            launchSpeed?: number;
+            coinDamping?: number;
+            speedThreshold?: number;
+            pixelsPerMeter?: number;
+            maxBounces?: number;
+            postBounceMaxLength?: number;
+            allowPostBounceContact?: boolean;
+            unreliableZones?: ReadonlyArray<{ x: number; y: number; radius: number }>;
+        },
+    ): {
+        points: { x: number; y: number }[];
+        contactHit: {
+            x: number;
+            y: number;
+            obstacleX: number;
+            obstacleY: number;
+            obstacleRadius: number;
+        } | null;
+    } {
+        const len = Math.hypot(dirX, dirY);
+        if (len < 0.001 || aimLength <= 0) return { points: [], contactHit: null };
+        let dx = dirX / len;
+        let dy = dirY / len;
+
+        const eps = 0.25;
+        let x = Math.max(-limitX, Math.min(limitX, fromX));
+        let y = Math.max(-limitY, Math.min(limitY, fromY));
+        const pts: { x: number; y: number }[] = [{ x, y }];
+        let contactHit: {
+            x: number;
+            y: number;
+            obstacleX: number;
+            obstacleY: number;
+            obstacleRadius: number;
+        } | null = null;
+        let remaining = aimLength;
+
+        const restitution = Math.max(0, Math.min(1, options?.wallRestitution ?? GameLogic.WALL_BOUNCE_RESTITUTION));
+        const hasLaunchSpeed = options?.launchSpeed !== undefined && Number.isFinite(options.launchSpeed);
+        const stopSpeed = Math.max(0, options?.speedThreshold ?? 0);
+        const damping = options?.coinDamping ?? 0;
+        const ppm = options?.pixelsPerMeter ?? GameLogic.PIXELS_PER_METER;
+        const maxBounces = Math.max(0, Math.floor(options?.maxBounces ?? 8));
+        const postBounceMaxLength = options?.postBounceMaxLength ?? Number.POSITIVE_INFINITY;
+        const allowPostBounceContact = options?.allowPostBounceContact ?? true;
+        const unreliableZones = options?.unreliableZones ?? [];
+        let curSpeed = hasLaunchSpeed ? Math.max(0, options!.launchSpeed!) : 0;
+
+        for (let bounce = 0; bounce <= maxBounces && remaining > eps; bounce++) {
+            let segMax = remaining;
+            if (hasLaunchSpeed) {
+                if (curSpeed <= stopSpeed) break;
+                if (damping > 0 && ppm > 0) {
+                    const physReach = ((curSpeed - stopSpeed) * ppm) / damping;
+                    if (physReach <= 1e-6) break;
+                    segMax = Math.min(remaining, physReach);
+                }
+            }
+            if (bounce > 0 && Number.isFinite(postBounceMaxLength)) {
+                segMax = Math.min(segMax, Math.max(0, postBounceMaxLength));
+                if (segMax <= 1e-6) break;
+            }
+
+            let tx = Number.POSITIVE_INFINITY;
+            let ty = Number.POSITIVE_INFINITY;
+            if (dx > 1e-6) tx = (limitX - x) / dx;
+            else if (dx < -1e-6) tx = (-limitX - x) / dx;
+            if (dy > 1e-6) ty = (limitY - y) / dy;
+            else if (dy < -1e-6) ty = (-limitY - y) / dy;
+
+            const minWallT = bounce === 0 ? 0 : eps;
+            const hitX = tx >= minWallT && tx <= segMax;
+            const hitY = ty >= minWallT && ty <= segMax;
+            const nearCorner = hitX && hitY && Math.abs(tx - ty) <= 1;
+            const t = (!hitX && !hitY)
+                ? segMax
+                : (nearCorner ? Math.min(tx, ty) : (hitX && (!hitY || tx <= ty) ? tx : ty));
+
+            if (obstacles.length > 0) {
+                const obsHit = GameLogic.findEarliestObstacleHit(x, y, dx, dy, t, coinRadius, obstacles);
+                if (obsHit !== null) {
+                    if (bounce === 0 || allowPostBounceContact) {
+                        const blockedByEffect = unreliableZones.some((zone) =>
+                            GameLogic.doesSegmentIntersectCircle(
+                                pts[0].x, pts[0].y, obsHit.x, obsHit.y,
+                                zone.x, zone.y, zone.radius,
+                            ),
+                        );
+                        if (!blockedByEffect) {
+                            contactHit = {
+                                x: obsHit.x,
+                                y: obsHit.y,
+                                obstacleX: obsHit.obstacleX,
+                                obstacleY: obsHit.obstacleY,
+                                obstacleRadius: obsHit.obstacleRadius,
+                            };
+                        }
+                    }
+                    pts.push({ x: obsHit.x, y: obsHit.y });
+                    break;
+                }
+            }
+
+            if (!hitX && !hitY) {
+                pts.push({ x: x + dx * segMax, y: y + dy * segMax });
+                break;
+            }
+
+            const bounceX = nearCorner || (hitX && t === tx);
+            const bounceY = nearCorner || (hitY && t === ty);
+
+            x += dx * t;
+            y += dy * t;
+            remaining -= t;
+            if (t > 1e-6) pts.push({ x, y });
+            if (hasLaunchSpeed && damping > 0 && ppm > 0) {
+                curSpeed = Math.max(0, curSpeed - (t * damping) / ppm);
+            }
+
+            const throughGap = (bounceX && hitsGap(dx > 0 ? 1 : 3, y, gapHalf))
+                || (bounceY && hitsGap(dy > 0 ? 0 : 2, x, gapHalf));
+            if (throughGap || remaining <= eps || bounce >= maxBounces) break;
+
+            // Match _applyWallBounce: wall restitution (0.7) damps only the wall-normal component.
+            const outDx = bounceX ? -dx * restitution : dx;
+            const outDy = bounceY ? -dy * restitution : dy;
+            const speedScale = Math.hypot(outDx, outDy);
+            if (speedScale < 1e-6) break;
+            if (hasLaunchSpeed) {
+                curSpeed *= speedScale;
+                if (curSpeed <= stopSpeed) break;
+            }
+            dx = outDx / speedScale;
+            dy = outDy / speedScale;
+        }
+
+        return { points: pts, contactHit };
+    }
+
+    /** Compute the aim polyline with wall bounces and optional static blocker stopping. */
+    public static computeAimPath(
+        fromX: number,
+        fromY: number,
+        dirX: number,
+        dirY: number,
+        aimLength: number,
+        limitX: number,
+        limitY: number,
+        gapHalf: number,
+        hitsGap: (edge: number, coord: number, gapHalf: number) => boolean,
+        obstacles: ReadonlyArray<{ x: number; y: number; radius: number }>,
+        coinRadius: number,
+        options?: {
+            wallRestitution?: number;
+            launchSpeed?: number;
+            coinDamping?: number;
+            speedThreshold?: number;
+            pixelsPerMeter?: number;
+            maxBounces?: number;
+            postBounceMaxLength?: number;
+            allowPostBounceContact?: boolean;
+            unreliableZones?: ReadonlyArray<{ x: number; y: number; radius: number }>;
+        },
+    ): { x: number; y: number }[] {
+        return GameLogic.computeAimPathWithContact(
+            fromX,
+            fromY,
+            dirX,
+            dirY,
+            aimLength,
+            limitX,
+            limitY,
+            gapHalf,
+            hitsGap,
+            obstacles,
+            coinRadius,
+            options,
+        ).points;
+    }
+
+    private static readonly _SPECIAL_BEHAVIOR_NAMES = [
+        'MagnetBehavior',
+        'BombBehavior',
+    ];
+
+    /**
+     * Exclude only special coins whose ability breaks straight solid first-contact
+     * prediction (high-speed pass-through decoy, pre-contact magnetic pull, or bombs).
+     * Solid contact behaviors (e.g. Freeze, FlashStep, Knockback, Mud) still register
+     * initial collision on their CircleCollider2D rim and clip consistently everywhere.
+     */
+    private _hasSpecialAimBehavior(node: Node): boolean {
+        if (node.getComponent(FakeCoinDecoy) || node.getComponent('FakeCoinDecoy')) return true;
+        if (node.getComponent(BombCoinMarker) || node.getComponent('BombCoinMarker')) return true;
+
+        for (let i = 0; i < GameLogic._SPECIAL_BEHAVIOR_NAMES.length; i++) {
+            const comp = node.getComponent(GameLogic._SPECIAL_BEHAVIOR_NAMES[i]);
+            if (comp && (comp as { enabled?: boolean }).enabled !== false) return true;
+        }
+
+        if (typeof node.getComponents === 'function') {
+            const behaviors = node.getComponents(BehaviorBase);
+            for (let i = 0; i < behaviors.length; i++) {
+                const b = behaviors[i];
+                if (!b || b.enabled === false) continue;
+                const name = b.constructor ? b.constructor.name : '';
+                if (GameLogic._SPECIAL_BEHAVIOR_NAMES.indexOf(name) >= 0) return true;
+            }
+        }
+
+        return false;
+    }
+
+    /** Resolve effective shooter radius in coinGroup-local units (honouring per-coin custom collider radii). */
+    private _resolveShooterCoinRadius(fromX: number, fromY: number, shooterCoin?: Node | null): number {
+        let target: Node | null = shooterCoin && shooterCoin.isValid ? shooterCoin : null;
+        if (!target && this.coinGroup && this.coinGroup.isValid) {
+            const children = this.coinGroup.children;
+            for (let i = 0; i < children.length; i++) {
+                const c = children[i];
+                if (!c || !c.isValid || !c.active) continue;
+                if (!c.getComponent(CoinController)) continue;
+                const dx = c.position.x - fromX;
+                const dy = c.position.y - fromY;
+                if (dx * dx + dy * dy <= 1) {
+                    target = c;
+                    break;
+                }
+            }
+        }
+        if (target) {
+            const cc = target.getComponent(CircleCollider2D);
+            if (cc && cc.enabled && cc.radius > 0) {
+                const baseScaleX = (this.coinGroup && Math.abs(this.coinGroup.worldScale.x) > 1e-4)
+                    ? Math.abs(this.coinGroup.worldScale.x) : 1;
+                const scaleX = Math.abs(target.worldScale.x) / baseScaleX;
+                return cc.radius * scaleX;
+            }
+        }
+        return this.coinRadius;
+    }
+
+    /** Convert a node's position into coinGroup-local coordinates. */
+    private _toCoinGroupLocal(
+        node: Node,
+        cgUi: UITransform | null,
+        tmpPos: Vec3,
+    ): { x: number; y: number } {
+        if (node.parent === this.coinGroup) {
+            return { x: node.position.x, y: node.position.y };
+        }
+        if (cgUi) {
+            cgUi.convertToNodeSpaceAR(node.worldPosition, tmpPos);
+            return { x: tmpPos.x, y: tmpPos.y };
+        }
+        if (this.coinGroup) {
+            return {
+                x: node.worldPosition.x - this.coinGroup.worldPosition.x,
+                y: node.worldPosition.y - this.coinGroup.worldPosition.y,
+            };
+        }
+        return { x: node.position.x, y: node.position.y };
+    }
+
+    /** Extract a circle in coinGroup-local units; returns null if disabled or invalid. */
+    private _extractNodeCircle(
+        node: Node,
+        cgUi: UITransform | null,
+        baseScaleX: number,
+        baseScaleY: number,
+        tmpPos: Vec3,
+        opts: {
+            fallbackRadius?: number;
+            requireCollider?: boolean;
+            includeSensors?: boolean;
+            fixedRadius?: number;
+        } = {},
+    ): { x: number; y: number; radius: number } | null {
+        const cc = node.getComponent(CircleCollider2D);
+        if (!opts.includeSensors && cc && (!cc.enabled || cc.sensor)) return null;
+        if (opts.requireCollider && !cc) return null;
+
+        const scaleX = Math.abs(node.worldScale.x) / baseScaleX;
+        const scaleY = Math.abs(node.worldScale.y) / baseScaleY;
+        const scaleMax = Math.max(scaleX, scaleY);
+
+        let radius = 0;
+        if (opts.fixedRadius && opts.fixedRadius > 0) {
+            radius = opts.fixedRadius * scaleMax;
+        } else {
+            radius = cc && cc.radius > 0 ? cc.radius * scaleMax : 0;
+            if (radius <= 0 && !opts.requireCollider) {
+                const ut = node.getComponent(UITransform);
+                if (ut) radius = Math.min(ut.width, ut.height) * 0.5 * scaleMax;
+            }
+            if (radius <= 0 && opts.fallbackRadius && opts.fallbackRadius > 0) {
+                radius = opts.fallbackRadius * scaleMax;
+            }
+        }
+        if (radius <= 0) return null;
+
+        const { x, y } = this._toCoinGroupLocal(node, cgUi, tmpPos);
+        let cx = x;
+        let cy = y;
+        if (!opts.fixedRadius && cc && cc.offset) {
+            cx += cc.offset.x * scaleX;
+            cy += cc.offset.y * scaleY;
+        }
+        return { x: cx, y: cy, radius };
+    }
+
+    /** Collect active static blockers, solid targets, and trajectory-altering hazard zones. */
+    private _collectAimInputs(
+        fromX: number,
+        fromY: number,
+        shooterRadius: number,
+        shooterCoin?: Node | null,
+    ): {
+        obstacles: { x: number; y: number; radius: number }[];
+        unreliableZones: { x: number; y: number; radius: number }[];
+    } {
+        const obstacles: { x: number; y: number; radius: number }[] = [];
+        const unreliableZones: { x: number; y: number; radius: number }[] = [];
+        const cgUi = this.coinGroup && this.coinGroup.isValid ? this.coinGroup.getComponent(UITransform) : null;
+        const baseScaleX = (this.coinGroup && Math.abs(this.coinGroup.worldScale.x) > 1e-4)
+            ? Math.abs(this.coinGroup.worldScale.x) : 1;
+        const baseScaleY = (this.coinGroup && Math.abs(this.coinGroup.worldScale.y) > 1e-4)
+            ? Math.abs(this.coinGroup.worldScale.y) : 1;
+        const tmpPos = new Vec3();
+
+        for (let i = 0; i < this._props.length; i++) {
+            const p = this._props[i];
+            if (!p || !p.isValid || !p.active) continue;
+            if (this._muds.indexOf(p) >= 0 || p.getComponent(MudController)) {
+                const mudZone = this._extractNodeCircle(p, cgUi, baseScaleX, baseScaleY, tmpPos, {
+                    fallbackRadius: 64,
+                    includeSensors: true,
+                });
+                if (mudZone) unreliableZones.push(mudZone);
+                continue;
+            }
+            const circle = this._extractNodeCircle(p, cgUi, baseScaleX, baseScaleY, tmpPos);
+            if (circle) obstacles.push(circle);
+        }
+
+        if (this.coinGroup && this.coinGroup.isValid) {
+            const children = this.coinGroup.children;
+            for (let i = 0; i < children.length; i++) {
+                const c = children[i];
+                if (!c || !c.isValid || !c.active) continue;
+                if (shooterCoin && c === shooterCoin) continue;
+                if (this._activeShotCoin && c === this._activeShotCoin) continue;
+                if (this._fallen.has(c)) continue;
+
+                const isBlockerCoin = !!c.getComponent('BlockerBehavior');
+                const ctrl = c.getComponent(CoinController);
+                if (!isBlockerCoin) {
+                    if (!ctrl || ctrl.isKnockingOut) continue;
+                    const rb = c.getComponent(RigidBody2D);
+                    if (!rb || !rb.enabled) continue;
+                }
+
+                // Passive field behaviors (Magnet, MudBehavior) affect shots around or past the coin.
+                const mag = c.getComponent('MagnetBehavior') as { enabled?: boolean; range?: number } | null;
+                if (mag && mag.enabled !== false) {
+                    const z = this._extractNodeCircle(c, cgUi, baseScaleX, baseScaleY, tmpPos, {
+                        includeSensors: true,
+                        fixedRadius: mag.range && mag.range > 0 ? mag.range : 180,
+                    });
+                    if (z) unreliableZones.push(z);
+                }
+                const mudBeh = c.getComponent('MudBehavior') as { enabled?: boolean; range?: number } | null;
+                if (mudBeh && mudBeh.enabled !== false) {
+                    const z = this._extractNodeCircle(c, cgUi, baseScaleX, baseScaleY, tmpPos, {
+                        includeSensors: true,
+                        fixedRadius: mudBeh.range && mudBeh.range > 0 ? mudBeh.range : 128,
+                    });
+                    if (z) unreliableZones.push(z);
+                }
+
+                if (!isBlockerCoin && this._hasSpecialAimBehavior(c)) {
+                    const specialCircle = this._extractNodeCircle(c, cgUi, baseScaleX, baseScaleY, tmpPos, {
+                        fallbackRadius: this.coinRadius,
+                    });
+                    if (specialCircle) {
+                        unreliableZones.push({
+                            x: specialCircle.x,
+                            y: specialCircle.y,
+                            radius: specialCircle.radius + shooterRadius,
+                        });
+                    }
+                    continue;
+                }
+
+                const dx = c.position.x - fromX;
+                const dy = c.position.y - fromY;
+                if (dx * dx + dy * dy <= 1) continue;
+
+                const circle = this._extractNodeCircle(c, cgUi, baseScaleX, baseScaleY, tmpPos, {
+                    fallbackRadius: isBlockerCoin ? this.coinRadius : 0,
+                    requireCollider: !isBlockerCoin,
+                });
+                if (circle) obstacles.push(circle);
+            }
+        }
+        return { obstacles, unreliableZones };
     }
 
     /** 获取或创建瞄准线圆点 */
-    private _getAimDot(): Node {
-        if (this._aimDotIdx < this._aimDots.length) {
-            const dot = this._aimDots[this._aimDotIdx++];
-            dot.active = true;
-            return dot;
+    private _getAimDot(): Node | null {
+        if (!this.aimGroup || !this.aimGroup.isValid) return null;
+        while (this._aimDotIdx < this._aimDots.length) {
+            const existing = this._aimDots[this._aimDotIdx];
+            if (existing && existing.isValid) {
+                this._aimDotIdx++;
+                existing.active = true;
+                return existing;
+            }
+            this._aimDots.splice(this._aimDotIdx, 1);
         }
         const dot = new Node('AimDot');
         dot.layer = 1;
@@ -256,63 +862,154 @@ export class GameLogic extends Component {
     }
 
     /** 绘制带墙壁反射的瞄准线（用圆点阵列代替 Graphics） */
-    public drawAimLine(fromX: number, fromY: number, dirX: number, dirY: number): void {
+    public drawAimLine(
+        fromX: number,
+        fromY: number,
+        dirX: number,
+        dirY: number,
+        shooterCoin?: Node | null,
+    ): void {
         this._aimDotIdx = 0;
+        if (!this.aimGroup || !this.aimGroup.isValid) return;
 
         const len = Math.hypot(dirX, dirY);
-        if (len < 0.001) { this._hideAimDots(); return; }
-        let dx = dirX / len;
-        let dy = dirY / len;
-
-        const aimLength = len * (this._run?.effectiveAim(this.aimLineFactor) ?? this.aimLineFactor);
-        const limitX = this.tableWidth / 2 - this.wallThickness - this.coinRadius;
-        const limitY = this.tableHeight / 2 - this.wallThickness - this.coinRadius;
-        const gapHalf = this.gapWidth / 2;
-        const eps = 0.25;
-
-        let x = Math.max(-limitX, Math.min(limitX, fromX));
-        let y = Math.max(-limitY, Math.min(limitY, fromY));
-        const pts: { x: number; y: number }[] = [{ x, y }];
-        let remaining = aimLength;
-
-        for (let bounce = 0; bounce < 8 && remaining > eps; bounce++) {
-            let tx = Number.POSITIVE_INFINITY;
-            let ty = Number.POSITIVE_INFINITY;
-            if (dx > 1e-6) tx = (limitX - x) / dx;
-            else if (dx < -1e-6) tx = (-limitX - x) / dx;
-            if (dy > 1e-6) ty = (limitY - y) / dy;
-            else if (dy < -1e-6) ty = (-limitY - y) / dy;
-
-            const hitX = tx > eps && tx <= remaining;
-            const hitY = ty > eps && ty <= remaining;
-            if (!hitX && !hitY) {
-                pts.push({ x: x + dx * remaining, y: y + dy * remaining });
-                break;
-            }
-
-            const nearCorner = hitX && hitY && Math.abs(tx - ty) <= 1;
-            const t = nearCorner ? Math.min(tx, ty) : (hitX && (!hitY || tx <= ty) ? tx : ty);
-            const bounceX = nearCorner || (hitX && t === tx);
-            const bounceY = nearCorner || (hitY && t === ty);
-
-            x += dx * t;
-            y += dy * t;
-            remaining -= t;
-            pts.push({ x, y });
-
-            const throughGap = (bounceX && this._aimHitsGap(dx > 0 ? 1 : 3, y, gapHalf))
-                || (bounceY && this._aimHitsGap(dy > 0 ? 0 : 2, x, gapHalf));
-            if (throughGap || remaining <= eps) break;
-
-            if (bounceX) dx = -dx;
-            if (bounceY) dy = -dy;
-            x += dx * eps;
-            y += dy * eps;
-            remaining -= eps;
+        if (len < 0.001) {
+            this._hideAimDots();
+            this._hideGhostCoin();
+            return;
         }
 
-        this._stampAimDots(pts, aimLength);
+        const legacyAimLength = len * (this._run?.effectiveAim(this.aimLineFactor) ?? this.aimLineFactor);
+        const shooterRadius = this._resolveShooterCoinRadius(fromX, fromY, shooterCoin);
+        const limitX = this.tableWidth / 2 - this.wallThickness - shooterRadius;
+        const limitY = this.tableHeight / 2 - this.wallThickness - shooterRadius;
+        const gapHalf = this.gapWidth / 2;
+
+        let aimLength = legacyAimLength;
+        let obstacles: { x: number; y: number; radius: number }[] = [];
+        let pathOptions: {
+            wallRestitution?: number;
+            launchSpeed?: number;
+            coinDamping?: number;
+            speedThreshold?: number;
+            pixelsPerMeter?: number;
+            maxBounces?: number;
+            postBounceMaxLength?: number;
+            allowPostBounceContact?: boolean;
+            unreliableZones?: ReadonlyArray<{ x: number; y: number; radius: number }>;
+        } = { wallRestitution: 1 };
+
+        if (this.enableObstacleAimLine) {
+            const launchSpeed = len * this.velocityFactor;
+            if (this.coinDamping > 0) {
+                aimLength = launchSpeed > this.speedThreshold
+                    ? ((launchSpeed - this.speedThreshold) * GameLogic.PIXELS_PER_METER) / this.coinDamping
+                    : 0;
+            }
+            const inputs = this._collectAimInputs(fromX, fromY, shooterRadius, shooterCoin);
+            obstacles = inputs.obstacles;
+            pathOptions = {
+                wallRestitution: GameLogic.WALL_BOUNCE_RESTITUTION,
+                launchSpeed,
+                coinDamping: this.coinDamping,
+                speedThreshold: this.speedThreshold,
+                pixelsPerMeter: GameLogic.PIXELS_PER_METER,
+                maxBounces: 1,
+                postBounceMaxLength: GameLogic.POST_WALL_AIM_LENGTH,
+                allowPostBounceContact: false,
+                unreliableZones: inputs.unreliableZones,
+            };
+        }
+
+        const { points: pts, contactHit } = GameLogic.computeAimPathWithContact(
+            fromX,
+            fromY,
+            dirX,
+            dirY,
+            aimLength,
+            limitX,
+            limitY,
+            gapHalf,
+            this._aimHitsGap.bind(this),
+            obstacles,
+            shooterRadius,
+            pathOptions,
+        );
+
+        this._stampAimDots(pts, aimLength, len, contactHit, shooterRadius);
         this._hideAimDots();
+    }
+
+    /** Get or lazily create the reusable Ghost Coin preview node under aimGroup. */
+    private _getGhostCoin(): { node: Node; graphics: Graphics } | null {
+        if (!this.aimGroup || !this.aimGroup.isValid) return null;
+        if (this._ghostCoin && this._ghostCoin.isValid) {
+            this._ghostCoin.active = true;
+            const gfx = this._ghostCoinGfx && this._ghostCoinGfx.isValid
+                ? this._ghostCoinGfx
+                : (this._ghostCoin.getComponent(Graphics) ?? this._ghostCoin.addComponent(Graphics));
+            this._ghostCoinGfx = gfx;
+            return { node: this._ghostCoin, graphics: gfx };
+        }
+        const ghost = new Node('AimGhostCoin');
+        ghost.layer = this.aimGroup.layer ?? 1;
+        this.aimGroup.addChild(ghost);
+        if (typeof ghost.setSiblingIndex === 'function') ghost.setSiblingIndex(0);
+        const ut = ghost.addComponent(UITransform);
+        ut.setAnchorPoint(0.5, 0.5);
+        const gfx = ghost.addComponent(Graphics);
+        this._ghostCoin = ghost;
+        this._ghostCoinGfx = gfx;
+        return { node: ghost, graphics: gfx };
+    }
+
+    /** Draw a subtle transparent Ghost Coin with a dashed outline at the predicted collision center. */
+    private _showGhostCoin(
+        x: number,
+        y: number,
+        radius: number,
+        r: number,
+        g: number,
+        b: number,
+        outlineAlpha: number,
+    ): void {
+        const entry = this._getGhostCoin();
+        if (!entry) return;
+        const safeRadius = Math.max(1, radius);
+        entry.node.setPosition(x, y, 0);
+        const ut = entry.node.getComponent(UITransform);
+        if (ut) ut.setContentSize(safeRadius * 2, safeRadius * 2);
+
+        const gfx = entry.graphics;
+        gfx.clear();
+        // Subtle interior tint preserves board visibility beneath the Ghost Coin.
+        gfx.fillColor = new Color(r, g, b, 24);
+        gfx.circle(0, 0, safeRadius);
+        gfx.fill();
+
+        const safeAlpha = Math.max(175, Math.min(230, Math.round(outlineAlpha)));
+        gfx.strokeColor = new Color(r, g, b, safeAlpha);
+        gfx.lineWidth = 2;
+        const dashCount = Math.max(12, Math.min(24, Math.round((2 * Math.PI * safeRadius) / 13)));
+        const sector = (Math.PI * 2) / dashCount;
+        const dashSpan = sector * 0.56;
+        for (let i = 0; i < dashCount; i++) {
+            const startAngle = i * sector;
+            // Cocos Graphics.arc sweeps positive angles only when counterclockwise=true.
+            gfx.arc(0, 0, safeRadius, startAngle, startAngle + dashSpan, true);
+        }
+        gfx.stroke();
+    }
+
+    /** Hide and clear the temporary Ghost Coin indicator. */
+    private _hideGhostCoin(): void {
+        if (this._ghostCoin && this._ghostCoin.isValid) {
+            this._ghostCoin.active = false;
+            const gfx = this._ghostCoinGfx && this._ghostCoinGfx.isValid
+                ? this._ghostCoinGfx
+                : this._ghostCoin.getComponent(Graphics);
+            if (gfx && gfx.isValid) gfx.clear();
+        }
     }
 
     /** 這一點是不是落在牆的缺口上。缺口不反彈，線停在這裡。 */
@@ -321,11 +1018,49 @@ export class GameLogic extends Component {
         return this.gaps.some((gap) => gap.side === side && Math.abs(along - gap.center) < gapHalf);
     }
 
-    /** 沿折線每 12px 放一個點，轉角把剩餘間距帶到下一段，避免斷開或重疊。 */
-    private _stampAimDots(pts: { x: number; y: number }[], aimLength: number): void {
+    /** Place and style a single pooled aim dot node. */
+    private _placeAimDot(x: number, y: number, size: number, r: number, g: number, b: number, a: number): boolean {
+        const dot = this._getAimDot();
+        if (!dot) return false;
+        dot.setPosition(x, y, 0);
+        const ut = dot.getComponent(UITransform);
+        if (ut) ut.setContentSize(size, size);
+        const sp = dot.getComponent(Sprite);
+        if (sp) sp.color = new Color(r, g, b, Math.max(0, Math.min(255, Math.round(a))));
+        return true;
+    }
+
+    /** 沿折線每 12px 放一個點（轉角把剩餘間距帶到下一段），並在可靠直射預測碰撞圓心顯示 Ghost Coin。 */
+    private _stampAimDots(
+        pts: { x: number; y: number }[],
+        aimLength: number,
+        dragLength: number = 0,
+        contactHit: {
+            x: number;
+            y: number;
+        } | null = null,
+        shooterRadius: number = this.coinRadius,
+    ): void {
         const step = 12;
         let untilDot = step;
         let traveled = 0;
+
+        let dotR = 255;
+        let dotG = 255;
+        let dotB = 100;
+        let dotMaxAlpha = 220;
+        let dotSize = 6;
+        if (this.enablePowerAimFeedback) {
+            const profile = GameLogic.computeLaunchPowerProfile(dragLength, this.velocityFactor);
+            dotR = profile.color[0];
+            dotG = profile.color[1];
+            dotB = profile.color[2];
+            dotMaxAlpha = profile.maxAlpha;
+            dotSize = profile.dotSize;
+        }
+
+        const safeAimLen = Math.max(1, aimLength);
+        const isStageWallStub = this.enableObstacleAimLine && pts.length >= 3;
         for (let i = 0; i < pts.length - 1; i++) {
             const ax = pts[i].x;
             const ay = pts[i].y;
@@ -338,12 +1073,21 @@ export class GameLogic extends Component {
             while (walked + untilDot <= segLen + 0.001) {
                 walked += untilDot;
                 traveled += untilDot;
-                if (traveled > aimLength) return;
+                if (traveled > aimLength + 0.001) break;
                 const t = walked / segLen;
-                const dot = this._getAimDot();
-                dot.setPosition(ax + (bx - ax) * t, ay + (by - ay) * t, 0);
-                const alpha = Math.round(220 * (1 - traveled / aimLength));
-                dot.getComponent(Sprite)!.color = new Color(255, 255, 100, Math.max(0, alpha));
+                let alpha: number;
+                if (isStageWallStub && i > 0) {
+                    const stubFade = 1 - Math.min(1, walked / Math.max(1, segLen));
+                    alpha = 35 + 85 * stubFade;
+                } else {
+                    const fade = 1 - Math.min(1, traveled / safeAimLen);
+                    alpha = (contactHit || isStageWallStub)
+                        ? Math.max(80, dotMaxAlpha * fade)
+                        : dotMaxAlpha * fade;
+                }
+                if (!this._placeAimDot(ax + (bx - ax) * t, ay + (by - ay) * t, dotSize, dotR, dotG, dotB, alpha)) {
+                    return;
+                }
                 untilDot = step;
             }
             const rest = segLen - walked;
@@ -351,19 +1095,35 @@ export class GameLogic extends Component {
             untilDot -= rest;
             if (untilDot < 0.001) untilDot = step;
         }
+
+        if (contactHit && this.enableObstacleAimLine) {
+            this._showGhostCoin(contactHit.x, contactHit.y, shooterRadius, dotR, dotG, dotB, dotMaxAlpha);
+        } else {
+            this._hideGhostCoin();
+        }
     }
 
     /** 隐藏多余的圆点 */
     private _hideAimDots(): void {
         for (let i = this._aimDotIdx; i < this._aimDots.length; i++) {
-            this._aimDots[i].active = false;
+            const dot = this._aimDots[i];
+            if (dot && dot.isValid) dot.active = false;
         }
     }
 
     /** 清除瞄准线 */
     public clearAimLine(): void {
         this._aimDotIdx = 0;
-        this._hideAimDots();
+        for (let i = 0; i < this._aimDots.length; i++) {
+            const dot = this._aimDots[i];
+            if (!dot || !dot.isValid) continue;
+            dot.active = false;
+            const ut = dot.getComponent(UITransform);
+            if (ut) ut.setContentSize(6, 6);
+            const sp = dot.getComponent(Sprite);
+            if (sp) sp.color = new Color(255, 255, 100, 220);
+        }
+        this._hideGhostCoin();
     }
 
     /** 设置游戏物理速度倍率（只改 fixedTimeStep，不重置累积器） */
@@ -438,6 +1198,7 @@ export class GameLogic extends Component {
         this._awaitingTapRestart = false;
         this._rhythmPitch = 1;
         this._disarmTapRestart();
+        this._failHints?.clear();
         // Clean slate between rounds/modes: no stray rings, captions or pending hit-stop.
         JuiceKit.clearFx();
         this.hitEffectManager?.cancelHitStop();
@@ -601,7 +1362,12 @@ export class GameLogic extends Component {
 
     protected onDestroy(): void {
         this._disarmTapRestart();
+        this._failHints?.clear();
         this.unscheduleAllCallbacks();
+        this.clearAimLine();
+        this._aimDots.length = 0;
+        this._ghostCoin = null;
+        this._ghostCoinGfx = null;
         JuiceKit.clearFx();
         this._roundEpoch++;
         const physics = PhysicsSystem2D.instance;
@@ -936,6 +1702,7 @@ export class GameLogic extends Component {
 
     /** 关卡开始时清理场上所有道具（障碍物与陷阱），并重置追踪列表 */
     public clearProps(): void {
+        this.clearAimLine();
         // 兜底收集（避免与 GameLogic.start 的执行顺序无关地漏掉场景预放的道具）
         this._collectExistingProps();
         for (const p of this._props) {
@@ -1749,6 +2516,7 @@ export class GameLogic extends Component {
         }
         this._awaitingTapRestart = true;
         this._tapArmedAt = Date.now();
+        this._failHints?.attachRewindPrompt(this.coinGroup);
         input.on(Input.EventType.TOUCH_END, this._onTapRestart, this);
         input.on(Input.EventType.MOUSE_UP, this._onTapRestart, this);
     }
@@ -1764,6 +2532,17 @@ export class GameLogic extends Component {
      * listener is global, so without this a tap on Back also rewound the board.
      */
     public uiTapBlocker: ((screenPoint: Vec2) => boolean) | null = null;
+
+    /** True while a Stage failure waits for the player's tap / click to rewind (read-only). */
+    public get isAwaitingTapRewind(): boolean {
+        return this._awaitingTapRestart;
+    }
+
+    /** Board-space rect of the failure card while waiting for tap-to-rewind (anchors the tap hand). */
+    public getRewindCardRect(): FailCardRect | null {
+        if (!this._awaitingTapRestart) return null;
+        return this._failHints?.getRewindCardRect() ?? null;
+    }
 
     private _onTapRestart = (e?: EventTouch | EventMouse): void => {
         if (!this._awaitingTapRestart) return;
@@ -1799,6 +2578,8 @@ export class GameLogic extends Component {
         this._roundEpoch++;
         // 失誤提示的淡出 tween 會被停掉，必須先主動清除，否則提示會殘留在畫面上。
         this._failHints?.clear();
+        // The tap-to-rewind hand must disappear the moment rewind begins.
+        this.tutorialManager?.hideRewindTapHint();
         JuiceKit.clearFx();
         this.hitEffectManager?.cancelHitStop();
         this._stopBoardTweens();
@@ -1954,6 +2735,7 @@ export class GameLogic extends Component {
         this._shufflePending = false;
         this._bombChainHold = false;
         this._disarmTapRestart();
+        this._failHints?.clear();
         this._restoreSpeed();
         this.hitEffectManager?.stopTracking();
         this._pendingLockedCoin = null;
@@ -2078,6 +2860,7 @@ export class GameLogic extends Component {
         this._shufflePending = false;
         this._bombChainHold = false;
         this._disarmTapRestart();
+        this._failHints?.clear();
         this._restoreSpeed();
         this.hitEffectManager?.stopTracking();
         this._pendingLockedCoin = null;

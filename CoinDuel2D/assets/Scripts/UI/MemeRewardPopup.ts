@@ -125,7 +125,7 @@ export class MemeRewardPopup extends Component {
         const tint = RARITY_COLOR[meme.rarity] ?? RARITY_COLOR.Common;
 
         this._setBackdropAlpha(0);
-        UITweens.fadeBackdrop(this._backdrop?.getComponent(Graphics) ?? null, 200, 0.18);
+        UITweens.fadeBackdrop(this._backdropGraphics(), 200, 0.18);
 
         // Entrance: the mystery coin drops from above with a bounce, then
         // wobbles in place while the reel spins.
@@ -378,8 +378,18 @@ export class MemeRewardPopup extends Component {
     }
 
     // -------------------------------------------------------------- scaffolding
+    /**
+     * Backdrop Graphics, or null once destroyed. During scene teardown children are
+     * destroyed before the parent's onDestroy runs, and getComponent on a dead node
+     * crashes the engine (_components is null), so always check isValid first.
+     */
+    private _backdropGraphics(): Graphics | null {
+        const bd = this._backdrop;
+        return bd?.isValid ? bd.getComponent(Graphics) : null;
+    }
+
     private _setBackdropAlpha(a: number): void {
-        UITweens.fadeBackdrop(this._backdrop?.getComponent(Graphics) ?? null, a, 0);
+        UITweens.fadeBackdrop(this._backdropGraphics(), a, 0);
     }
 
     /** Rarity-tinted card face. Graphics, so it renders even when no art ever loads. */

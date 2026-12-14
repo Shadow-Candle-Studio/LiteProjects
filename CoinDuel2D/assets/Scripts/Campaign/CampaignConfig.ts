@@ -36,6 +36,8 @@ export interface StageDragStep {
     target: number;
     /** Marks the last guided drag so the tutorial ends on success. */
     final?: boolean;
+    /** Live-update banner with Cyan / Yellow / Orange power feedback while dragging. */
+    powerFeedback?: boolean;
 }
 
 export interface StageTutorial {
@@ -123,8 +125,8 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
             drags: [
                 // After a successful hit the struck coin becomes the next shooter,
                 // so guided drags always chain target -> next target.
-                { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1 },
-                { hintKey: 'tutorial_l1_drag_b', source: 1, target: 2, final: true },
+                { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1, powerFeedback: true },
+                { hintKey: 'tutorial_l1_drag_b', source: 1, target: 2, final: true, powerFeedback: true },
             ],
         },
     },

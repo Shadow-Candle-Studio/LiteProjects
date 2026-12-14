@@ -379,6 +379,7 @@ export class CoinController extends Component {
         if (this._isDragging) {
             this._isDragging = false;
             CoinController._anyDragging = false;
+            this._gameLogic?.clearAimLine();
         }
         this.node.off(Node.EventType.TOUCH_START, this._onPointerDown, this);
         this._unregisterGlobalEvents();
@@ -518,6 +519,10 @@ export class CoinController extends Component {
             console.warn('[CoinController] 修复残留拖拽状态');
             this._isDragging = false;
             CoinController._anyDragging = false;
+            if (this._gameLogic?.tutorialManager) {
+                this._gameLogic.tutorialManager.isDragging = false;
+                this._gameLogic.tutorialManager.onDragCancelled();
+            }
             this._unregisterGlobalEvents();
             if (this._rigidBody) {
                 this._rigidBody.type = ERigidBody2DType.Dynamic;
@@ -525,6 +530,7 @@ export class CoinController extends Component {
             }
             this._hideDragArrow();
             this._clearTargetableAll();
+            this._gameLogic?.clearAimLine();
         }
 
         // 复位拖拽距离
@@ -721,7 +727,7 @@ export class CoinController extends Component {
         this._clampedDragVec = this._calcClampedDrag(rawDx, rawDy);
         this._updateDragArrow(this._clampedDragVec.x, this._clampedDragVec.y);
         // 瞄准线：发射方向与拖拽方向相反（使用限位后的向量，与发射力量一致）
-        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y);
+        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y, this.node);
     }
 
     /** 绘制拖拽引导线（经墙面限位后更新箭头） */
@@ -732,7 +738,7 @@ export class CoinController extends Component {
         this._clampedDragVec = this._calcClampedDrag(rawDx, rawDy);
         this._updateDragArrow(this._clampedDragVec.x, this._clampedDragVec.y);
         // 瞄准线：发射方向与拖拽方向相反（使用限位后的向量，与发射力量一致）
-        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y);
+        this._gameLogic?.drawAimLine(this.node.position.x, this.node.position.y, -this._clampedDragVec.x, -this._clampedDragVec.y, this.node);
     }
 
     private _onPointerUp(_event: EventTouch): void {
@@ -760,7 +766,10 @@ export class CoinController extends Component {
         const dy = this._clampedDragVec.y;
 
         // 拖拽距离太短则忽略（防误触）
-        if (dx * dx + dy * dy < 25) return;
+        if (dx * dx + dy * dy < 25) {
+            this._gameLogic?.tutorialManager?.onDragCancelled();
+            return;
+        }
 
         // 反方向发射 - 速度与拖拽距离成正比（系数从 GameLogic 读取）
         const factor = this._gameLogic?.velocityFactor ?? 5;
