@@ -699,6 +699,9 @@ export class GameScene extends Component {
         this.clearCoins();
         gl.clearProps();
         gl.enabled = true;
+        // 与闯关一致的通用瞄准处理：射线接近目标硬币（判定会碰撞）时显示碰撞位置。
+        gl.enableObstacleAimLine = true;
+        gl.enablePowerAimFeedback = true;
 
         // 封闭桌面：天梯硬币只在桌内运动，不会掉出缺口。
         this.tableController.tableWidth = 1280;
