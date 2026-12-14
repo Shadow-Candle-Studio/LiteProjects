@@ -46,24 +46,18 @@ export interface HitEffectManagerConfig {
     subViewDuration: number;
 }
 
-/** 天梯模式配置 */
+/** 天梯（传递模式）配置 */
 export interface LadderConfig {
     /** 每回合限时（秒） */
     turnSeconds: number;
-    /** 场上公共硬币数量 */
-    publicCoinCount: number;
+    /** 每方同色硬币数量（含当前发射硬币） */
+    coinsPerColor: number;
     /** AI 命中率 0..1 */
     aiAccuracy: number;
     /** AI 发射力度倍数 */
     aiShotPower: number;
     /** AI 出手前等待（秒） */
     aiDelay: number;
-    /** 克制方命中时，被命中硬币速度倍数（默认 1.2） */
-    advantageMomentumScale?: number;
-    /** 被克制方命中时，被命中硬币速度倍数（默认 0.8） */
-    disadvantageMomentumScale?: number;
-    /** 调试：是否在硬币上显示 A/B/C；不填则开发环境显示、发布包隐藏 */
-    showCoinTypes?: boolean;
 }
 
 /** 完整配置结构 */

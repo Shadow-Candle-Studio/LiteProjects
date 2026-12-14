@@ -151,7 +151,7 @@
   "stage_20_name": "第 20 關 · 大考",
   "ladder_you": "你",
   "ladder_ai": "AI",
-  "ladder_score": "你 {player} : {ai} AI  ·  剩餘 {left}",
+  "ladder_score": "你 {player} (×{pm}) : {ai} (×{am}) AI",
   "ladder_your_turn": "你的回合",
   "ladder_ai_turn": "AI 回合",
   "ladder_your_score": "你的得分",

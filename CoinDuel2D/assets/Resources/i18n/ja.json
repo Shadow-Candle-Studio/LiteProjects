@@ -151,7 +151,7 @@
   "stage_20_name": "ステージ20 · 最終試験",
   "ladder_you": "あなた",
   "ladder_ai": "AI",
-  "ladder_score": "あなた {player} : {ai} AI  ·  残り {left}",
+  "ladder_score": "あなた {player} (×{pm}) : {ai} (×{am}) AI",
   "ladder_your_turn": "あなたのターン",
   "ladder_ai_turn": "AIのターン",
   "ladder_your_score": "あなたの得点",

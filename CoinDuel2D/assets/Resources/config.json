@@ -46,11 +46,9 @@
     },
     "ladder": {
         "turnSeconds": 10,
-        "publicCoinCount": 9,
+        "coinsPerColor": 4,
         "aiAccuracy": 0.7,
         "aiShotPower": 1,
-        "aiDelay": 0.7,
-        "advantageMomentumScale": 1.2,
-        "disadvantageMomentumScale": 0.8
+        "aiDelay": 0.7
     }
 }

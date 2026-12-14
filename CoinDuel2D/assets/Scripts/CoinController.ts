@@ -552,13 +552,12 @@ export class CoinController extends Component {
         // 开始循环播放拖拽音效
         SoundManager.instance?.startCoinDrag();
 
-        // 其他硬币高亮为绿色（表示可被打击）
+        // 其他硬币高亮为绿色（表示可被打击）。
+        // 天梯传递模式靠红/蓝颜色环区分本方/对方，不用绿色可打击高亮。
         const coinGroup = this._gameLogic?.coinGroup;
-        if (coinGroup) {
+        if (coinGroup && !this._gameLogic?.ladder) {
             for (const child of coinGroup.children) {
                 if (child === this.node) continue;
-                // 天梯：对方的发射硬币不是得分目标，不要给绿色可打击高亮。
-                if (this._gameLogic?.ladder?.isLauncher(child)) continue;
                 const ctrl = child.getComponent(CoinController);
                 if (ctrl) ctrl.showTargetable(true);
             }

@@ -39,18 +39,12 @@ enum GamePhase {
  * 而是把碰撞归类（发射硬币 / 公共硬币）和结算交给模式控制器。
  */
 export interface ILadderRuntime {
-    /** 是否是双方持久存在的发射硬币 */
-    isLauncher(node: Node): boolean;
-    /** 是否仍是场上的公共硬币 */
-    isPublic(node: Node): boolean;
     /** 发射硬币真正出手后回调 */
     onShotLaunched?(coin: Node): void;
     /** 所有硬币静止、准备结算时回调 */
     onShotSettled(): void;
     /** 玩家当前能否直接拖动这枚硬币（AI 的发射硬币永远不可由玩家操作） */
     canPlayerLaunch?(coin: Node): boolean;
-    /** 任意两枚硬币发生接触（属性相克 / 连锁反应） */
-    onCoinCollision?(a: Node, b: Node): void;
 }
 
 @ccclass('GameLogic')
@@ -1385,14 +1379,6 @@ export class GameLogic extends Component {
         const nodeA = a.node;
         const nodeB = b.node;
 
-        // 天梯 属性相克：任意两枚硬币的接触都要处理（不只限当前发射硬币），
-        // 这样被撞飞的硬币再去撞下一枚时也能触发连锁效果。
-        if (this.ladder?.onCoinCollision
-            && nodeA.getComponent(CoinController)
-            && nodeB.getComponent(CoinController)) {
-            this.ladder.onCoinCollision(nodeA, nodeB);
-        }
-
         // 任意硬币碰撞：检查是否有炸弹硬币被撞击并激活
         const markerA = nodeA.getComponent(BombCoinMarker);
         const markerB = nodeB.getComponent(BombCoinMarker);
@@ -1407,13 +1393,6 @@ export class GameLogic extends Component {
         const otherNode = nodeA === this._activeShotCoin ? nodeB : nodeA;
         if (nodeA !== this._activeShotCoin && nodeB !== this._activeShotCoin) return;
         if (this._hitCoinsThisShot.has(otherNode)) return;
-
-        // 天梯：撞到双方那枚持久发射硬币只算物理碰撞，不计分也不播打击反馈；
-        // 只有撞到公共硬币才算命中。
-        if (this.ladder) {
-            if (this.ladder.isLauncher(otherNode)) return;
-            if (!this.ladder.isPublic(otherNode)) return;
-        }
 
         // 假幣誘餌：高速穿過 + 紙屑，不算命中
         const decoy = otherNode.getComponent(FakeCoinDecoy);
@@ -2876,16 +2855,9 @@ export class GameLogic extends Component {
         this.tutorialManager?.resetIdleTimer();
     }
 
-    /** 天梯：当前这一发直接撞到的硬币（结算前读取，只有公共硬币会进来）。 */
+    /** 天梯：这一发发射硬币直接碰到的硬币（按接触顺序，结算前读取）。 */
     public get ladderHitCoins(): Node[] {
         return Array.from(this._hitCoinsThisShot).filter((node) => node?.isValid);
-    }
-
-    /** 天梯：玩家得分。AI 得分由模式控制器自行记录。 */
-    public addLadderScore(points: number): void {
-        if (!points) return;
-        this.score += points;
-        this.onScoreUpdate?.(this.score, 1);
     }
 
     /** 天梯：玩家是否能直接拖动这枚硬币（AI 回合 / AI 硬币均为 false）。 */

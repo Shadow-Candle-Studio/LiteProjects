@@ -728,10 +728,7 @@ export class GameScene extends Component {
         gl.ladder = this._ladder;
         gl.beginLevel();
 
-        // 「剩余」显示公共硬币，而不是把两枚发射硬币也数进去。
-        gl.onCoinsLeft = () => this.uiManager.setCoinsLeft(this._ladder?.publicCoinsLeft ?? 0);
         this.uiManager.setScore(0);
-        this.uiManager.setCoinsLeft(this._ladder.publicCoinsLeft);
         this.uiManager.setLevel(1);
 
         this._ladder.startGame();
@@ -1029,11 +1026,6 @@ export class GameScene extends Component {
         if (JuiceKit.isRelease) return;
         if (event.keyCode === KeyCode.KEY_Q && this._debugPanel) {
             this._debugPanel.active = !this._debugPanel.active;
-        }
-
-        // 天梯：T 键切换硬币上的 A/B/C 属性标签（仅开发环境）
-        if (event.keyCode === KeyCode.KEY_T && this._ladder) {
-            this._ladder.toggleCoinTypes();
         }
 
         // 数字键 1-9：读取 memes.json 配置并切换所有硬币贴图/音效

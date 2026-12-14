@@ -151,7 +151,7 @@
   "stage_20_name": "20스테이지 · 최종 시험",
   "ladder_you": "나",
   "ladder_ai": "AI",
-  "ladder_score": "나 {player} : {ai} AI  ·  남은 {left}",
+  "ladder_score": "나 {player} (×{pm}) : {ai} (×{am}) AI",
   "ladder_your_turn": "당신의 턴",
   "ladder_ai_turn": "AI의 턴",
   "ladder_your_score": "당신의 점수",

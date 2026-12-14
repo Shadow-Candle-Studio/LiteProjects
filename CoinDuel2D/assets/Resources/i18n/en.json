@@ -151,7 +151,7 @@
   "stage_20_name": "Stage 20 · Final Exam",
   "ladder_you": "You",
   "ladder_ai": "AI",
-  "ladder_score": "You {player} : {ai} AI  ·  {left} left",
+  "ladder_score": "You {player} (×{pm}) : {ai} (×{am}) AI",
   "ladder_your_turn": "Your turn",
   "ladder_ai_turn": "AI's turn",
   "ladder_your_score": "Your score",
