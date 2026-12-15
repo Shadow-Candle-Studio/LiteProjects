@@ -32,6 +32,8 @@ import { ScreenFit } from '../UI/ScreenFit';
 import { JuiceKit } from '../UI/JuiceKit';
 import { HudSafeArea } from '../UI/HudSafeArea';
 import { LadderManager } from '../Ladder/LadderManager';
+import { LadderContent } from '../Ladder/LadderContent';
+import { isMilestone, winEarnsPull } from '../Ladder/LadderContentSchema';
 
 const { ccclass, property } = _decorator;
 
@@ -225,7 +227,10 @@ export class GameScene extends Component {
                     // 天梯：固定桌面 + 公共硬币，不使用关卡 / Scratch / 教程
                     if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
-                        this._startLadder();
+                        // ladder.json (CDN cache → bundled → defaults) decides this match's tier.
+                        LadderContent.load(() => {
+                            if (this.node?.isValid) this._startLadder();
+                        });
                         return;
                     }
 
@@ -277,9 +282,9 @@ export class GameScene extends Component {
         if (this.uiManager.uiWin) {
             // 下一关
             this.uiManager.uiWin.onBtnNextClick = () => {
-                // 天梯面板只保留退出按钮；这里只是兜底。
+                // 天梯：下一场（连胜继续，按新连胜选难度档）。
                 if (GameScene.mode === GameMode.Ladder) {
-                    director.loadScene('main');
+                    this._restartLadder();
                     return;
                 }
                 this._hideRewardPopup();
@@ -329,8 +334,11 @@ export class GameScene extends Component {
             };
             // 重试
             this.uiManager.uiFail.onBtnRetryClick = () => {
-                // 天梯面板只保留退出按钮；这里只是兜底。
-                if (GameScene.mode === GameMode.Ladder) return;
+                // 天梯：再来一局（输了从第 1 档重新开始；平局保留连胜）。
+                if (GameScene.mode === GameMode.Ladder) {
+                    this._restartLadder();
+                    return;
+                }
                 const t0 = Date.now();
                 // Dev-only budget check: tap Retry -> playable board must stay under 1s.
                 if (!JuiceKit.isRelease) {
@@ -723,7 +731,27 @@ export class GameScene extends Component {
         }
 
         this._ladder = gl.getComponent(LadderManager) ?? gl.addComponent(LadderManager);
-        this._ladder.configure(ConfigManager.getLadderConfig());
+        // Walls and mud traps reuse the campaign prefabs.
+        gl.blockerPrefab = this.blockerPrefab;
+        gl.mudPrefab = this.mudPrefab;
+        // Meme faces: memes.json skin keys ("1", "2", ...) or codex meme ids.
+        const sync = gl.getComponent(AssetSyncManager) ?? gl.addComponent(AssetSyncManager);
+        this._ladder.skinApplier = (coin, memeKey) => {
+            // Tagged so the equipped-skin pass (_applyCoinConfig) never repaints a ladder face.
+            MemeCoinTag.tag(coin, memeKey);
+            const codex = MemeCollectionManager.getMeme(memeKey);
+            const url = codex?.coinTextureUrl;
+            if (url) sync.applyCoinSkin(coin, { default: url, idle: url, aim: url, shot: url, hitted: url });
+            else CoinController.applyMemeAppearance(coin, memeKey);
+        };
+        // Difficulty, board size, obstacles and passes follow the saved win streak (ladder.json, n8n-publishable).
+        const streak = MemeCollectionManager.streak;
+        this._ladder.applyTier(
+            LadderContent.tierFor(streak),
+            LadderContent.tierIndex(streak),
+            streak,
+            LadderContent.data.memePool,
+        );
         if (!this._ladder.setup(gl)) {
             console.error('[Ladder] 桌面初始化失败');
             return;
@@ -749,46 +777,164 @@ export class GameScene extends Component {
         this._fitCamera();
     }
 
-    /** 天梯结算面板：只保留退出按钮，并把得分行改成「你 / AI」。 */
+    /**
+     * 天梯结算：记录连胜 / 抽奖 → 奖励弹窗 → 结算面板（下一场 / 再来一局 / 退出）。
+     *
+     * Progress is committed before any UI, and every UI step is wrapped so a bad
+     * codex entry or popup can never leave the player on a frozen board.
+     */
     private _presentLadderEndOverlay(playerWon: boolean, duration: number): void {
-        const playerScore = this._ladder?.playerScore ?? this.gameLogic.score;
-        const aiScore = this._ladder?.aiScore ?? 0;
+        const result = this._ladder?.result ?? (playerWon ? 'win' : 'lose');
         this._ladder?.setPaused(false);
         this._ladder?.setHudVisible(false);
         this.uiManager.uiConfirm?.close();
-        // 结果面板只保留「退出」：音乐按钮的渲染顺序在面板之上，会露出来。
+        // 结果面板之上会露出音乐按钮的渲染顺序，结算时隐藏。
         if (this.uiManager.buttonMusicSwith?.node) this.uiManager.buttonMusicSwith.node.active = false;
 
-        if (playerWon) {
-            this.uiManager.prepareEndGameOverlay('win');
-            const uiWin = this.uiManager.uiWin;
-            if (!uiWin) return;
-            uiWin.show(playerScore, aiScore, duration);
-            this._setPanelKey(uiWin.level, 'LevelKey', 'ladder_your_score');
-            this._setPanelKey(uiWin.score, 'ScoreKey', 'ladder_ai_score');
-            this._setPanelHead(uiWin.node, 'ladder_win_title');
-            if (uiWin.btnNext) uiWin.btnNext.active = false;
-            if (uiWin.btnHome) uiWin.btnHome.active = true;
+        if (result === 'win') {
+            const rewards: IGachaReward[] = [];
+            let payoff: IWinPayoff | null = null;
+            let tierUp: string | null = null;
+            let milestone = 0;
+            try {
+                const streakFrom = MemeCollectionManager.streak;
+                const bestBefore = MemeCollectionManager.bestStreak;
+                const pityBefore = MemeCollectionManager.pityStatus;
+                const tierBefore = LadderContent.tierIndex(streakFrom);
+
+                const streakTo = MemeCollectionManager.recordLadderWin();
+                for (const m of MemeCollectionManager.collectProgressionUnlocks()) {
+                    rewards.push({ meme: m, isNew: true, fromPity: false, streak: streakTo });
+                }
+                if (winEarnsPull(LadderContent.data, streakTo)) {
+                    const pull = MemeCollectionManager.pullLadderReward();
+                    if (pull) rewards.push(pull);
+                }
+                const pityAfter = MemeCollectionManager.pityStatus;
+                payoff = {
+                    streakFrom,
+                    streakTo,
+                    bestBefore,
+                    pity: pityAfter
+                        ? { progressFrom: pityBefore?.progress ?? 0, progress: pityAfter.progress, winsLeft: pityAfter.winsLeft }
+                        : null,
+                };
+                const tierAfter = LadderContent.tierIndex(streakTo);
+                if (tierAfter > tierBefore) tierUp = LadderContent.tierFor(streakTo).name;
+                if (isMilestone(LadderContent.data, streakTo)) milestone = streakTo;
+                console.log('[Ladder] win, streak', streakFrom, '->', streakTo, 'rewards', rewards.length);
+            } catch (err) {
+                console.error('[Ladder] recording win failed, showing panel anyway:', err);
+            }
+
+            const showPanel = () => {
+                if (!this.node?.isValid) return;
+                this._showLadderWinPanel(duration, payoff, tierUp, milestone);
+            };
+            const queue = rewards.filter((r) => !!r?.meme);
+            if (queue.length) {
+                try {
+                    const popup = MemeRewardPopup.instance ?? this._ensureRewardPopup();
+                    if (popup?.isValid) {
+                        popup.showQueue(queue, showPanel);
+                        return;
+                    }
+                } catch (err) {
+                    console.error('[Ladder] reward popup failed:', err);
+                    this._hideRewardPopup();
+                }
+            }
+            showPanel();
             return;
         }
+
+        let streakLost = 0;
+        if (result === 'lose') {
+            try {
+                streakLost = MemeCollectionManager.recordLadderLoss();
+            } catch (err) {
+                console.error('[Ladder] recording loss failed:', err);
+            }
+        }
+        const pity = MemeCollectionManager.pityStatus;
 
         this.uiManager.prepareEndGameOverlay('fail');
         const uiFail = this.uiManager.uiFail;
         if (!uiFail) return;
-        uiFail.show(playerScore, aiScore, duration, I18n.t('game_exit'));
+        const playerScore = this._ladder?.playerScore ?? this.gameLogic.score;
+        const aiScore = this._ladder?.aiScore ?? 0;
+        const isDraw = result === 'draw';
+        uiFail.show(
+            playerScore,
+            aiScore,
+            duration,
+            LadderContent.t(isDraw ? 'ladder_next_match' : 'ladder_try_again'),
+            { streakLost, pityWinsLeft: pity?.winsLeft ?? 0 },
+        );
         this._setPanelKey(uiFail.level, 'LevelKey', 'ladder_your_score');
         this._setPanelKey(uiFail.score, 'ScoreKey', 'ladder_ai_score');
-        this._setPanelHead(uiFail.node, 'ladder_lose_title');
-        if (uiFail.btnRetry) uiFail.btnRetry.active = false;
+        this._setPanelHead(uiFail.node, isDraw ? 'ladder_draw_title' : 'ladder_lose_title');
+        if (uiFail.btnRetry) uiFail.btnRetry.active = true;
         if (uiFail.btnRank) uiFail.btnRank.active = false;
         if (uiFail.btnHome) uiFail.btnHome.active = true;
+        if (isDraw && MemeCollectionManager.streak > 0) {
+            this._panelCaption(uiFail.node, LadderContent.t('ladder_streak_kept', { n: MemeCollectionManager.streak }), new Color(255, 214, 90, 255));
+        }
+    }
+
+    private _showLadderWinPanel(duration: number, payoff: IWinPayoff | null, tierUp: string | null, milestone: number): void {
+        const playerScore = this._ladder?.playerScore ?? this.gameLogic.score;
+        const aiScore = this._ladder?.aiScore ?? 0;
+        this.uiManager.prepareEndGameOverlay('win');
+        const uiWin = this.uiManager.uiWin;
+        if (!uiWin) return;
+        uiWin.show(playerScore, aiScore, duration, { nextLabelKey: 'ladder_next_match', payoff });
+        this._setPanelKey(uiWin.level, 'LevelKey', 'ladder_your_score');
+        this._setPanelKey(uiWin.score, 'ScoreKey', 'ladder_ai_score');
+        this._setPanelHead(uiWin.node, 'ladder_win_title');
+        uiWin.setNextEnabled(true);
+        if (uiWin.btnNext) uiWin.btnNext.active = true;
+        if (uiWin.btnHome) uiWin.btnHome.active = true;
+
+        // Rank-up beats milestone beats nothing; both are rare, so they get the big caption.
+        const gold = new Color(255, 214, 90, 255);
+        if (tierUp) {
+            this._panelCaption(uiWin.node, LadderContent.t('ladder_rank_up', { tier: tierUp }), gold);
+            SoundManager.instance?.playCollisionCoin(1.5);
+        } else if (milestone > 0) {
+            this._panelCaption(uiWin.node, LadderContent.t('ladder_milestone', { n: milestone }), gold);
+        }
+    }
+
+    /** Big caption above a result panel's board, after the panel has popped in. */
+    private _panelCaption(panel: Node | null, text: string, color: Color): void {
+        if (!panel?.isValid || !text) return;
+        const host = panel.getChildByName('Board') ?? panel;
+        const h = host.getComponent(UITransform)?.height ?? 300;
+        this.scheduleOnce(() => {
+            if (!host.isValid || !panel.activeInHierarchy) return;
+            JuiceKit.caption(host, new Vec3(0, h / 2 + 36, 0), text, color, 34, true);
+            UITweens.burst(host, 'confetti', new Vec3(0, h / 2 + 20, 0), 1);
+        }, 0.35);
+    }
+
+    /** Next match / try again: reload the game scene in Ladder mode (tier re-picked from the new streak). */
+    private _restartLadder(): void {
+        this.uiManager.closeAllOverlays();
+        this._hideRewardPopup();
+        UITweens.coinWipe(this.node, () => director.loadScene('game'));
     }
 
     /** UIWin / UIFail 的 Value 与同级的 LevelKey / ScoreKey 是兄弟节点。 */
     private _setPanelKey(value: Label | null, keyNodeName: string, textKey: string): void {
         const keyNode = value?.node?.parent?.getChildByName(keyNodeName);
         const label = keyNode?.getComponent(Label);
-        if (label) label.string = I18n.t(textKey);
+        if (label) {
+            label.string = I18n.t(textKey);
+            // The key box is sized for "Level"/"Score"; longer ladder keys were clipped ("Your sc").
+            label.overflow = Label.Overflow.SHRINK;
+            label.enableWrapText = false;
+        }
     }
 
     private _setPanelHead(panel: Node | null, textKey: string): void {
