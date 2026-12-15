@@ -1,9 +1,26 @@
 import { Pool } from './pool.ts';
 import { Constraints } from './constraints.ts';
 import { Intestine } from './tube.ts';
-import type { TubePose } from './tube.ts';
+import { Belly } from './container.ts';
 import { Chunk, buildChunk, splitChunk } from './chunk.ts';
 import type { PoopPhysicsProfile, PoopState } from './chunk.ts';
+
+/** 手（手形状的鼠标）状态 */
+export interface HandState {
+  active: boolean;
+  x: number;
+  y: number;
+  /** 抓取半径（世界单位） */
+  radius: number;
+  /** 弹簧刚度 */
+  stiffness: number;
+  /** 阻尼 */
+  damping: number;
+  /** 按下瞬间手在肠腔内侧还是外侧：1 = 内壁，0 = 外壁 */
+  side: number;
+  /** 力的分布宽度（以节点数计，高斯 sigma） */
+  arcSigma: number;
+}
 
 export const PROFILES: Record<PoopState, PoopPhysicsProfile> = {
   SOLID: {
@@ -56,9 +73,11 @@ export interface WorldConfig {
 }
 
 export const DEFAULT_CFG: WorldConfig = {
-  gravity: -14,
+  // 重力全部关掉：肠道不再自己下垂，形变完全来自手和推力
+  gravity: 0,
   substeps: 4,
-  iterations: 3,
+  // 肠道现在是长链，约束收敛需要更多迭代
+  iterations: 8,
   wallSoftness: 0.55,
   pushAccel: 26,
   frictionGain: 1.6,
@@ -83,14 +102,18 @@ export class World {
   time = 0;
   frame = 0;
   push = 0; // 0..1
-  /** 姿势：驱动肠道中心线 */
-  pose: TubePose = {
-    entryX: 0,
-    entryY: 9.5,
-    anusX: -0.4,
-    anusY: -7,
-    bend: 0.55,
-    bendDir: 0,
+  /** 肚子（容器）：肠子被它挡在腔内 */
+  belly: Belly | null = null;
+  /** 手：给肠壁施加各个方向的力 */
+  hand: HandState = {
+    active: false,
+    x: 0,
+    y: 0,
+    radius: 1.6,
+    stiffness: 240,
+    damping: 43,
+    side: 0,
+    arcSigma: 2.5,
   };
   events: string[] = [];
   active: number[] = [];
@@ -138,17 +161,111 @@ export class World {
     return c !== undefined && c.alive ? c : null;
   }
 
+  /** 按下手：记录手在肠腔内侧还是外侧，决定它是顶内壁还是按外壁 */
+  grabAt(x: number, y: number): void {
+    this.hand.x = x;
+    this.hand.y = y;
+    this.hand.active = true;
+    const probe = this.tube.handProbe(this.pool, x, y);
+    this.hand.side = probe.dist < probe.radius ? 1 : 0;
+  }
+
+  releaseHand(): void {
+    this.hand.active = false;
+  }
+
+  /**
+   * 手施加的弹簧力：沿「弧长」用高斯权重把力摊到一片连续节点上。
+   *
+   * 为什么不按欧氏距离取邻域：肠子盘成 5 层，层与层之间只隔一条缝，
+   * 按距离取会把相邻两层一起吸过来、两处一起鼓，看起来就像"蹦出一个折角"。
+   * 按弧长取则永远只拉起同一段管子，且力的过渡是平滑的。
+   */
+  private applyHandForces(dt: number): void {
+    const h = this.hand;
+    if (!h.active) return;
+    const { pool, tube } = this;
+    const probe = tube.handProbe(pool, h.x, h.y);
+    const center = probe.seg + probe.t; // 最近点在线段上的连续位置
+    const sigma = Math.max(0.6, h.arcSigma);
+    const cutoff = Math.ceil(sigma * 2.5);
+
+    // 归一化用的权重和（保证总刚度不随窗口大小飘）
+    let wsum = 0;
+    for (let k = -cutoff; k <= cutoff; k++) wsum += Math.exp(-(k * k) / (2 * sigma * sigma));
+    wsum = Math.max(1e-6, wsum);
+
+    const i0 = Math.max(0, Math.floor(center - cutoff));
+    const i1 = Math.min(tube.n - 1, Math.ceil(center + cutoff));
+    for (let i = i0; i <= i1; i++) {
+      const d = i - center;
+      const w = Math.exp(-(d * d) / (2 * sigma * sigma)) / wsum;
+      const si = tube.spine[i]!;
+      const dx = h.x - pool.px[si]!;
+      const dy = h.y - pool.py[si]!;
+      pool.vx[si] = pool.vx[si]! + (h.stiffness * w * dx - h.damping * w * pool.vx[si]!) * dt;
+      pool.vy[si] = pool.vy[si]! + (h.stiffness * w * dy - h.damping * w * pool.vy[si]!) * dt;
+    }
+  }
+
+  /** 把肠道的中心线节点压在肚子里，管壁不许穿出容器壁（开口处除外） */
+  private confineToBelly(): void {
+    const belly = this.belly;
+    if (!belly) return;
+    const { pool, tube } = this;
+    for (let i = 0; i < tube.n; i++) {
+      const si = tube.spine[i]!;
+      if (pool.im[si]! === 0) continue;
+      const x = pool.px[si]!;
+      const y = pool.py[si]!;
+      if (belly.inOpening(x, y)) continue;
+      const depth = belly.depth(x, y);
+      const minDepth = tube.radius[i]! + 0.04;
+      if (depth >= minDepth) continue;
+      const nrm = belly.inwardNormal(x, y);
+      const push = Math.min(minDepth - depth, 0.5);
+      pool.px[si] = x + nrm[0] * push;
+      pool.py[si] = y + nrm[1] * push;
+    }
+  }
+
+  /** 手贴壁时改变管径：手在内壁往外顶 = 鼓起；手在外壁往里按 = 瘪下 */
+  private updateHandRadius(dt: number): void {
+    const h = this.hand;
+    if (!h.active) return;
+    const { pool, tube } = this;
+    const probe = tube.handProbe(pool, h.x, h.y);
+    const r = probe.radius;
+    const d = probe.dist;
+    if (h.side === 1) {
+      // 内壁：手越过壁面（更靠外）才说明顶到了
+      if (d > r + 0.02) {
+        tube.pushRadius(pool, probe.seg, probe.t, Math.min(d, 2.4), 1);
+      }
+    } else {
+      // 外壁：手越过壁面（更靠内）才说明按到了
+      if (d < r - 0.02) {
+        tube.pushRadius(pool, probe.seg, probe.t, Math.max(d, 0.06), 1);
+      }
+    }
+  }
+
   step(dt: number): StepStats {
     const { pool, cons, tube, cfg } = this;
     const steps = cfg.substeps;
     const h = dt / steps;
     this.refreshActive();
 
-    // 肠道是运动学的：每帧由姿势刷新中心线
-    tube.applyPose(pool, this.pose);
+    // 手贴壁：每帧判定一次内壁/外壁接触，改该处管径
+    this.updateHandRadius(dt);
+    tube.updateRadius(dt);
+    tube.clampRadiusByCurvature(pool);
 
     for (let s = 0; s < steps; s++) {
       tube.updateProbes(pool, this.active);
+
+      // 手施加的弹簧力（在预测之前改速度，让约束去收敛）
+      this.applyHandForces(h);
 
       // --- 预测 ---
       for (let i = 0; i < pool.n; i++) {
@@ -189,6 +306,8 @@ export class World {
           const e = c ? 1 - c.effHardness : 0.5;
           tube.confine(pool, k, pi, e, cfg.wallSoftness);
         }
+        // 肠壁不出肚子
+        this.confineToBelly();
       }
 
       // --- 速度回写 + 各向异性摩擦 ---
@@ -328,28 +447,91 @@ export class World {
 }
 
 /* ------------------------------------------------------------------ */
-/* 场景构造                                                            */
+/* 场景布局                                                            */
 /* ------------------------------------------------------------------ */
+
+/** 肚子（容器）—— 一个圆角矩形，A/B 是两个开口 */
+export const BELLY_SPEC = {
+  cx: 0,
+  cy: 0.6,
+  hw: 5.4,
+  hh: 8.6,
+  corner: 2.0,
+  openings: [
+    { x: -2.6, y: 9.2, radius: 1.35 }, // A 入口（顶边）
+    { x: 2.0, y: -8.0, radius: 1.35 }, // B 肛门（底边）
+  ],
+};
+
+/** 肠道盘绕的横向范围与 5 层的 y 坐标 */
+export const TUBE_ROWS = [8.0, 5.2, 2.4, -0.4, -3.2];
+export const TUBE_XA = -2.6;
+export const TUBE_XB = 2.6;
+export const TUBE_RADIUS = 0.8;
+export const TUBE_NODES = 96;
+
+/**
+ * 蛇形盘绕的静止中心线：A(顶) → 5 层来回 → 底部弯到 B。
+ * 通道宽度按「行距 2.8 / 管径 1.6」留出空隙，手能伸进层间。
+ */
+export function makeCoiledRestPath(): Array<[number, number]> {
+  const rows = TUBE_ROWS;
+  const sp = rows[0]! - rows[1]!;
+  const tr = sp / 2;
+  const pts: Array<[number, number]> = [];
+  const A = BELLY_SPEC.openings[0]!;
+  const B = BELLY_SPEC.openings[1]!;
+
+  pts.push([A.x, A.y]);
+  pts.push([TUBE_XA, rows[0]!]);
+  for (let k = 0; k < rows.length; k++) {
+    const y = rows[k]!;
+    const xEnd = k % 2 === 0 ? TUBE_XB : TUBE_XA;
+    pts.push([xEnd, y]);
+    if (k < rows.length - 1) {
+      const cy = y - sp / 2;
+      const sgn = k % 2 === 0 ? 1 : -1;
+      const N = 16;
+      for (let t = 1; t <= N; t++) {
+        const a = (Math.PI * t) / N;
+        pts.push([xEnd + sgn * Math.sin(a) * tr, cy + Math.cos(a) * tr]);
+      }
+    }
+  }
+  // 出口：最后一行在 (2.6, -3.2) → 弯到底边开口 B
+  pts.push([TUBE_XB, -4.6]);
+  pts.push([B.x, -5.8]);
+  pts.push([B.x, B.y]);
+  return pts;
+}
 
 export function makeWorld(poolCap = 2048, consCap = 8192): {
   world: World;
   pool: Pool;
   cons: Constraints;
   tube: Intestine;
+  belly: Belly;
 } {
   const pool = new Pool(poolCap);
   const cons = new Constraints(consCap);
 
-  // 管径分布：入口粗、靠近肛门细
-  const N = 28;
-  const radii: number[] = [];
-  for (let i = 0; i < N; i++) {
-    const t = i / (N - 1);
-    radii.push(1.55 - 0.5 * t);
-  }
-  const tube = new Intestine(pool, N, radii, poolCap);
+  const belly = new Belly(BELLY_SPEC);
+
+  const tube = new Intestine(
+    pool,
+    cons,
+    {
+      restPath: makeCoiledRestPath(),
+      n: TUBE_NODES,
+      r0: TUBE_RADIUS,
+      r1: TUBE_RADIUS,
+    },
+    poolCap,
+  );
+
   const world = new World(pool, cons, tube, { ...DEFAULT_CFG });
-  return { world, pool, cons, tube };
+  world.belly = belly;
+  return { world, pool, cons, tube, belly };
 }
 
 /** 沿管道中心线取样，用于把便便摆到管内 */

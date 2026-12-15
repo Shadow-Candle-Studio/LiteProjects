@@ -6,6 +6,7 @@ import {
     Component,
     Director,
     director,
+    EventMouse,
     EventTouch,
     Graphics,
     Input,
@@ -39,19 +40,26 @@ const EDGE_HOT = new Color(200, 60, 40, 255);
 const BTN_IDLE = new Color(206, 190, 160, 255);
 const BTN_HOT = new Color(198, 118, 92, 255);
 const BTN_EDGE = new Color(122, 106, 82, 255);
+const HAND_UP = new Color(214, 182, 158, 255);
+const HAND_DOWN = new Color(198, 118, 92, 255);
+const HAND_EDGE = new Color(120, 72, 52, 255);
+const HAND_RING = new Color(160, 110, 80, 90);
 const STATE_COLOR: Record<string, Color> = {
     SOLID: new Color(107, 75, 42, 255),
     SEMI: new Color(150, 110, 62, 255),
     LIQUID: new Color(176, 150, 96, 255),
 };
 const WET_TINT = new Color(96, 128, 148, 255);
+const BELLY_FILL = new Color(233, 221, 200, 255);
+const BELLY_WALL = new Color(150, 128, 100, 255);
+const OPENING_MARK = new Color(120, 150, 110, 255);
 
 /** 固定步长：和原型验证过的一致 */
 const FIXED_DT = 1 / 60;
 const MAX_STEPS_PER_FRAME = 3;
-/** 世界纵向跨度（入口 9.5 → 肛门 -7，留余量） */
-const WORLD_SPAN_Y = 18.0;
-const WORLD_CENTER_Y = 1.25;
+/** 世界纵向跨度（肚子 y ∈ [-8.0, 9.2]，留余量） */
+const WORLD_SPAN_Y = 18.4;
+const WORLD_CENTER_Y = 0.25;
 
 function clamp01(v: number): number {
     return v < 0 ? 0 : v > 1 ? 1 : v;
@@ -69,19 +77,21 @@ function mixColor(out: Color, a: Color, b: Color, t: number): Color {
 /**
  * 《Help! Shit Happens!》2D 软体物理白盒原型。
  *
- * 全部节点在运行时构建，场景里只需要挂这一个组件 —— 不用任何美术资源、
- * 不用材质、不用贴图，所以在微信小游戏那种 4MB 首包下也不占体积。
+ * 肠道是一条受重力的物理链（会自己下垂），手形光标可以抓住内壁/外壁
+ * 朝任意方向施力 —— 整根管子跟着形变。
  *
  *   core/   纯 TS 物理核心（零 cc 依赖，权威实现在 proto-core/src）
- *   this    视图层：Canvas + 正交相机 + Graphics 白盒绘制 + 触摸输入
+ *   this    视图层：Canvas + 正交相机 + Graphics 白盒绘制 + 鼠标/触摸输入
  */
 @ccclass('ShitHappensProto')
 export class ShitHappensProto extends Component {
     /* ---------------- 渲染节点（运行时创建） ---------------- */
     private canvasNode: Node | null = null;
+    private bellyG: Graphics | null = null;
     private waterG: Graphics | null = null;
     private tubeG: Graphics | null = null;
     private bodyG: Graphics | null = null;
+    private handG: Graphics | null = null;
     private btnG: Graphics | null = null;
     private hudLabel: Label | null = null;
     private btnLabel: Label | null = null;
@@ -97,12 +107,12 @@ export class ShitHappensProto extends Component {
     private viewH = 1334;
 
     /* ---------------- 玩法状态 ---------------- */
-    /** 姿势弯曲度：0 = 挺直（通畅），0.55 = 严重前屈 */
-    private bend = 0.55;
     private pushing = false;
-    private dragging = false;
-    private dragStartY = 0;
-    private dragStartBend = 0.55;
+    private grabbing = false;
+    /** 指针的世界坐标 */
+    private pointerX = 0;
+    private pointerY = 0;
+    private pointerOnScreen = false;
     private stamina = 1;
     private sphincter = 0;
     private acc = 0;
@@ -133,6 +143,9 @@ export class ShitHappensProto extends Component {
         input.off(Input.EventType.TOUCH_MOVE, this.onTouchMove, this);
         input.off(Input.EventType.TOUCH_END, this.onTouchEnd, this);
         input.off(Input.EventType.TOUCH_CANCEL, this.onTouchEnd, this);
+        input.off(Input.EventType.MOUSE_DOWN, this.onMouseDown, this);
+        input.off(Input.EventType.MOUSE_MOVE, this.onMouseMove, this);
+        input.off(Input.EventType.MOUSE_UP, this.onMouseUp, this);
         if (this.canvasNode && this.canvasNode.isValid) {
             this.canvasNode.destroy();
         }
@@ -176,13 +189,14 @@ export class ShitHappensProto extends Component {
         cam.priority = 0;
         canvasComp.cameraComponent = cam;
 
-        // 全部接好之后再入场景
         scene.addChild(canvasNode);
 
         /* --- 绘制层（兄弟顺序 = 绘制顺序） --- */
+        this.bellyG = this.makeGfxLayer(canvasNode, 'Belly');
         this.waterG = this.makeGfxLayer(canvasNode, 'Water');
         this.tubeG = this.makeGfxLayer(canvasNode, 'Tube');
         this.bodyG = this.makeGfxLayer(canvasNode, 'Body');
+        this.handG = this.makeGfxLayer(canvasNode, 'Hand');
         this.btnG = this.makeGfxLayer(canvasNode, 'PushButton');
 
         /* --- HUD 文本 --- */
@@ -197,11 +211,14 @@ export class ShitHappensProto extends Component {
         this.btnLabel.horizontalAlign = Label.HorizontalAlign.CENTER;
         this.btnLabel.string = '按 住 用 力';
 
-        /* --- 触摸：用全局输入，不依赖 UI 命中测试 --- */
+        /* --- 输入：触摸 + 鼠标都接 --- */
         input.on(Input.EventType.TOUCH_START, this.onTouchStart, this);
         input.on(Input.EventType.TOUCH_MOVE, this.onTouchMove, this);
         input.on(Input.EventType.TOUCH_END, this.onTouchEnd, this);
         input.on(Input.EventType.TOUCH_CANCEL, this.onTouchEnd, this);
+        input.on(Input.EventType.MOUSE_DOWN, this.onMouseDown, this);
+        input.on(Input.EventType.MOUSE_MOVE, this.onMouseMove, this);
+        input.on(Input.EventType.MOUSE_UP, this.onMouseUp, this);
 
         this.updateViewScale();
     }
@@ -231,22 +248,20 @@ export class ShitHappensProto extends Component {
     /** 世界单位 → 屏幕像素的比例因子；顺带处理窗口尺寸变化 */
     private updateViewScale(): boolean {
         const size = view.getVisibleSize();
-        // 极端情况下（刚启动/窗口最小化）可能拿到非正数，忽略这一次
         if (!(size.width > 0) || !(size.height > 0)) return false;
 
         const changed = size.width !== this.viewW || size.height !== this.viewH;
         this.viewW = size.width;
         this.viewH = size.height;
 
-        const scaleFromHeight = (this.viewH * 0.92) / WORLD_SPAN_Y;
-        const scaleFromWidth = (this.viewW * 0.72) / 6.0;
+        const scaleFromHeight = (this.viewH * 0.72) / WORLD_SPAN_Y;
+        const scaleFromWidth = (this.viewW * 0.84) / 12.6;
         this.scale = Math.min(scaleFromHeight, scaleFromWidth);
 
         if (changed) this.layoutHud();
         return true;
     }
 
-    /** 把 HUD / 按钮贴回屏幕边缘（尺寸变化时调用） */
     private layoutHud(): void {
         if (this.hudLabel && this.hudLabel.node.isValid) {
             this.hudLabel.node.setPosition(-this.viewW * 0.5 + 22, this.viewH * 0.5 - 20, 0);
@@ -276,25 +291,27 @@ export class ShitHappensProto extends Component {
         const pool = built.pool;
         const tube = built.tube;
 
-        this.bend = 0.55;
         this.stamina = 1;
         this.sphincter = 0;
         this.needsReset = false;
         this.resetTimer = 0;
+        this.grabbing = false;
+        this.pushing = false;
 
         this.world = world;
         this.pool = pool;
         this.tube = tube;
 
-        // 先按当前姿势摆好管道，再沿中心线放便便
-        this.applyPoseToWorld(0);
-        tube.applyPose(pool, world.pose);
+        // 两处收窄：耻骨直肠肌一直开着；括约肌只在「用力」时松开
+        tube.pinchOpen = 1;
+        tube.sphincterOpen = 0;
 
+        // 沿管道中心线摆 4 块便便（管径只有 0.8，块也跟着缩小）
         const layout: Array<{ t: number; key: 'SOLID' | 'SEMI' }> = [
-            { t: 0.15, key: 'SOLID' },
-            { t: 0.36, key: 'SEMI' },
-            { t: 0.57, key: 'SOLID' },
-            { t: 0.76, key: 'SEMI' },
+            { t: 0.12, key: 'SOLID' },
+            { t: 0.33, key: 'SEMI' },
+            { t: 0.54, key: 'SOLID' },
+            { t: 0.74, key: 'SEMI' },
         ];
         for (const item of layout) {
             const at = spineAt(pool, tube, item.t);
@@ -304,48 +321,95 @@ export class ShitHappensProto extends Component {
                     cy: at[1],
                     cols: 3,
                     rows: 3,
-                    spacing: 0.85,
-                    particleRadius: 0.3,
+                    spacing: 0.42,
+                    particleRadius: 0.21,
                     profile: PROFILES[item.key],
                 }),
             );
         }
 
-        // 水洼：泡住靠下那一段，用来演示「遇水变软 → 断开」
-        const waterAt = spineAt(pool, tube, 0.72);
-        world.water = { x: waterAt[0], y: waterAt[1], rx: 2.1, ry: 2.2, rate: 0.5 };
+        // 水洼：放在最下面，只泡到出口那一段
+        world.water = { x: 0, y: -5.8, rx: 2.8, ry: 1.4, rate: 0.5 };
     }
 
     /* ================================================================ */
     /* 输入                                                              */
     /* ================================================================ */
 
-    private onTouchStart(e: EventTouch): void {
-        const ui = e.getUILocation();
-        const localY = ui.y - this.viewH * 0.5;
-        if (localY < -this.viewH * 0.5 + this.viewH * 0.22) {
+    /** 屏幕 UI 坐标 → 世界坐标 */
+    private toWorld(uiX: number, uiY: number): { x: number; y: number } {
+        const sx = uiX - this.viewW * 0.5;
+        const sy = uiY - this.viewH * 0.5;
+        return {
+            x: sx / this.scale,
+            y: sy / this.scale + WORLD_CENTER_Y,
+        };
+    }
+
+    private inPushZone(uiY: number): boolean {
+        return uiY < this.viewH * 0.22;
+    }
+
+    private onPointerDown(uiX: number, uiY: number): void {
+        if (this.inPushZone(uiY)) {
             this.pushing = true;
-        } else {
-            this.dragging = true;
-            this.dragStartY = ui.y;
-            this.dragStartBend = this.bend;
+            return;
+        }
+        const w = this.toWorld(uiX, uiY);
+        this.pointerX = w.x;
+        this.pointerY = w.y;
+        this.pointerOnScreen = true;
+        if (this.world) {
+            this.world.grabAt(w.x, w.y);
+            this.grabbing = true;
         }
     }
 
-    private onTouchMove(e: EventTouch): void {
-        if (!this.dragging) return;
+    private onPointerMove(uiX: number, uiY: number): void {
+        const w = this.toWorld(uiX, uiY);
+        this.pointerX = w.x;
+        this.pointerY = w.y;
+        this.pointerOnScreen = true;
+        if (this.grabbing && this.world) {
+            this.world.hand.x = w.x;
+            this.world.hand.y = w.y;
+        }
+    }
+
+    private onPointerUp(): void {
+        if (this.grabbing && this.world) {
+            this.world.releaseHand();
+        }
+        this.grabbing = false;
+        this.pushing = false;
+    }
+
+    private onTouchStart(e: EventTouch): void {
         const ui = e.getUILocation();
-        // 往上拖 = 挺直腰（bend 变小）。0.32 屏高拖满整个行程
-        const dy = ui.y - this.dragStartY;
-        this.bend = Math.max(
-            0,
-            Math.min(0.55, this.dragStartBend - (dy / (this.viewH * 0.32)) * 0.55),
-        );
+        this.onPointerDown(ui.x, ui.y);
+    }
+
+    private onTouchMove(e: EventTouch): void {
+        const ui = e.getUILocation();
+        this.onPointerMove(ui.x, ui.y);
     }
 
     private onTouchEnd(): void {
-        this.pushing = false;
-        this.dragging = false;
+        this.onPointerUp();
+    }
+
+    private onMouseDown(e: EventMouse): void {
+        const ui = e.getUILocation();
+        this.onPointerDown(ui.x, ui.y);
+    }
+
+    private onMouseMove(e: EventMouse): void {
+        const ui = e.getUILocation();
+        this.onPointerMove(ui.x, ui.y);
+    }
+
+    private onMouseUp(): void {
+        this.onPointerUp();
     }
 
     /* ================================================================ */
@@ -358,7 +422,7 @@ export class ShitHappensProto extends Component {
         this.acc += dt;
         let steps = 0;
         while (this.acc >= FIXED_DT && steps < MAX_STEPS_PER_FRAME) {
-            this.applyPoseToWorld(FIXED_DT);
+            this.applyGameplayFraming(FIXED_DT);
             this.world.step(FIXED_DT);
             this.tickStamina(FIXED_DT);
             this.acc -= FIXED_DT;
@@ -370,35 +434,25 @@ export class ShitHappensProto extends Component {
         this.draw();
     }
 
-    private applyPoseToWorld(dt: number): void {
-        const world = this.world;
+    /** 把玩法状态（括约肌开合等）同步给模拟 */
+    private applyGameplayFraming(dt: number): void {
         const tube = this.tube;
-        if (!world || !tube) return;
+        const world = this.world;
+        if (!tube || !world) return;
 
-        // 姿势 → 直肠夹角 → 耻骨直肠肌放松程度
-        const relaxed = clamp01((0.60 - this.bend) / 0.50);
-        tube.pinchOpen = 0.15 + 0.85 * relaxed;
-
-        // 括约肌：姿势到位 + 持续用力 才会松
-        const wantSphincter = relaxed > 0.65 && this.pushing ? 1 : 0;
+        // 括约肌：用力时松开
+        const want = this.pushing ? 1 : 0;
         const k = dt > 0 ? 1 - Math.exp(-6 * dt) : 1;
-        this.sphincter += (wantSphincter - this.sphincter) * k;
+        this.sphincter += (want - this.sphincter) * k;
         tube.sphincterOpen = this.sphincter;
-
-        // 弯腰时上端前倾，视觉上能看出姿势在变
-        const lean = this.bend / 0.55;
-        world.pose.bend = this.bend;
-        world.pose.entryX = -2.6 * lean;
-        world.pose.entryY = 9.5 - 1.2 * lean;
+        tube.pinchOpen = 1;
 
         world.push = this.pushing ? 1 : 0;
     }
 
     private tickStamina(dt: number): void {
-        const relaxed = clamp01((0.60 - this.bend) / 0.50);
         if (this.pushing) {
-            // 姿势不对还硬顶 → 体力飞掉（这是「找对角度」的压力来源）
-            this.stamina -= (0.015 + 0.22 * (1 - relaxed)) * dt;
+            this.stamina -= 0.14 * dt;
         } else {
             this.stamina += 0.06 * dt;
         }
@@ -418,7 +472,6 @@ export class ShitHappensProto extends Component {
         }
         const world = this.world;
         if (!world) return;
-        // 全部排出 → 下一波
         if (world.aliveChunks.length === 0) {
             this.resetTimer += dt;
             if (this.resetTimer > 0.9) {
@@ -444,11 +497,50 @@ export class ShitHappensProto extends Component {
 
     private draw(): void {
         this.updateViewScale();
+        this.drawBelly();
         this.drawWater();
         this.drawTube();
         this.drawBodies();
+        this.drawHand();
         this.drawButton();
         this.drawHud();
+    }
+
+    /** 肚子（容器）：内部填色 + 圆角矩形墙（A/B 开口处断开）+ 开口标记 */
+    private drawBelly(): void {
+        const g = this.bellyG;
+        const world = this.world;
+        if (!g || !world || !world.belly) return;
+        const belly = world.belly;
+
+        g.clear();
+
+        const x0 = this.wx(belly.cx - belly.hw);
+        const x1 = this.wx(belly.cx + belly.hw);
+        const yBottom = this.wy(belly.cy - belly.hh);
+        const yTop = this.wy(belly.cy + belly.hh);
+
+        g.fillColor = BELLY_FILL;
+        g.roundRect(x0, yBottom, x1 - x0, yTop - yBottom, belly.corner * this.scale);
+        g.fill();
+
+        g.strokeColor = BELLY_WALL;
+        g.lineWidth = 6;
+        const runs = belly.outline(0.25);
+        for (const run of runs) {
+            if (run.length < 4) continue;
+            g.moveTo(this.wx(run[0]!), this.wy(run[1]!));
+            for (let i = 2; i < run.length; i += 2) {
+                g.lineTo(this.wx(run[i]!), this.wy(run[i + 1]!));
+            }
+            g.stroke();
+        }
+
+        g.fillColor = OPENING_MARK;
+        for (const o of belly.openings) {
+            g.circle(this.wx(o.x), this.wy(o.y), 0.16 * this.scale);
+            g.fill();
+        }
     }
 
     private drawWater(): void {
@@ -496,7 +588,6 @@ export class ShitHappensProto extends Component {
 
         g.clear();
 
-        // 管腔填充
         g.fillColor = TUBE_FILL;
         g.moveTo(L[0]!, L[1]!);
         for (let i = 1; i < n; i++) g.lineTo(L[i * 2]!, L[i * 2 + 1]!);
@@ -504,7 +595,6 @@ export class ShitHappensProto extends Component {
         g.close();
         g.fill();
 
-        // 两侧肠壁
         g.strokeColor = TUBE_EDGE;
         g.lineWidth = 4;
         this.strokePolyline(g, L, n);
@@ -528,7 +618,6 @@ export class ShitHappensProto extends Component {
         const chunks = world.aliveChunks;
         const hullRadius = 0.30 * this.scale;
 
-        // --- 第一遍：块体填充 ---
         for (const c of chunks) {
             const pts = this.hullPts;
             pts.length = 0;
@@ -554,7 +643,6 @@ export class ShitHappensProto extends Component {
             g.stroke();
         }
 
-        // --- 第二遍：内部结构线（正常） ---
         g.strokeColor = EDGE_LINE;
         g.lineWidth = 1;
         let any = false;
@@ -570,7 +658,6 @@ export class ShitHappensProto extends Component {
         }
         if (any) g.stroke();
 
-        // --- 第三遍：高应力约束（受拉接近折断） ---
         g.strokeColor = EDGE_HOT;
         g.lineWidth = 2;
         any = false;
@@ -587,6 +674,55 @@ export class ShitHappensProto extends Component {
             }
         }
         if (any) g.stroke();
+    }
+
+    /** 手形光标：手掌 + 四指 + 拇指；按下时变色并显示抓取范围 */
+    private drawHand(): void {
+        const g = this.handG;
+        if (!g) return;
+        g.clear();
+        if (!this.pointerOnScreen) return;
+
+        const x = this.wx(this.pointerX);
+        const y = this.wy(this.pointerY);
+        const down = this.grabbing;
+        const body = down ? HAND_DOWN : HAND_UP;
+
+        if (down && this.world) {
+            g.strokeColor = HAND_RING;
+            g.lineWidth = 2;
+            g.circle(x, y, this.world.hand.radius * this.scale);
+            g.stroke();
+        }
+
+        // 手指（先画，压在手掌下面）
+        g.strokeColor = body;
+        g.lineWidth = 9;
+        g.lineCap = Graphics.LineCap.ROUND;
+        const fingers: Array<[number, number, number, number]> = [
+            [-13, 6, -17, 30],
+            [-4, 9, -5, 38],
+            [5, 9, 6, 38],
+            [13, 6, 18, 30],
+        ];
+        for (const [x0, y0, x1, y1] of fingers) {
+            g.moveTo(x + x0, y + y0);
+            g.lineTo(x + x1, y + y1);
+            g.stroke();
+        }
+        // 拇指
+        g.moveTo(x - 15, y - 4);
+        g.lineTo(x - 28, y + 12);
+        g.stroke();
+
+        // 手掌
+        g.fillColor = body;
+        g.circle(x, y, 16);
+        g.fill();
+        g.strokeColor = HAND_EDGE;
+        g.lineWidth = 2;
+        g.circle(x, y, 16);
+        g.stroke();
     }
 
     private drawButton(): void {
@@ -614,15 +750,14 @@ export class ShitHappensProto extends Component {
         const held = world.aliveChunks.length;
         const filled = Math.round(this.stamina * 10);
         const bar = '█'.repeat(filled) + '░'.repeat(10 - filled);
-        const relaxed = clamp01((0.60 - this.bend) / 0.50);
 
         label.string =
             `第 ${this.wave} 位病患\n` +
-            `直肠夹角  ${angle.toFixed(0)}°   ${relaxed > 0.65 ? '（通畅）' : '（憋住）'}\n` +
+            `直肠夹角  ${angle.toFixed(0)}°\n` +
             `体内粪便  ${held} 块   断裂 ${world.events.length} 次   已排出 ${world.passed}\n` +
             `体力      ${bar} ${(this.stamina * 100).toFixed(0)}%\n` +
             `\n` +
-            `· 在画面上竖着拖动 = 调整姿势\n` +
+            `· 按住肠壁或肠腔里拖动 = 拉肠子\n` +
             `· 按住下方按钮 = 用力`;
 
         if (this.btnLabel) {

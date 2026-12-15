@@ -7,6 +7,8 @@ import type { Pool } from './pool';
 export const KIND_TUBE = 0;
 export const KIND_BEND = 1;
 export const KIND_CHUNK = 2;
+/** 只有「弦被压得太短」才生效的弯曲约束：限制单节点最大转角 */
+export const KIND_BEND_MIN = 3;
 
 /**
  * XPBD 距离约束集合。
@@ -89,7 +91,12 @@ export class Constraints {
       const dy = py[ib] - py[ia];
       let len = Math.sqrt(dx * dx + dy * dy);
       if (len < 1e-9) len = 1e-9;
-      const c = len - this.rest[i];
+      const kind = this.kind[i]!;
+      let c = len - this.rest[i];
+      if (kind === KIND_BEND_MIN) {
+        // 只允许把弦拉长到 rest，不允许压得更短（即限制折角）
+        if (c >= 0) continue;
+      }
       const alpha = this.compliance[i] * invH2;
       const dLambda = (-c - alpha * this.lambda[i]) / (w + alpha);
       this.lambda[i] += dLambda;

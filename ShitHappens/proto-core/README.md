@@ -38,7 +38,10 @@ $env:DIAG='1'; node demo.ts
 
 | 能力 | 位置 | 做法 |
 |---|---|---|
-| 肠道（中空可弯管） | [src/tube.ts](src/tube.ts) | **运动学**三次贝塞尔中心线 + 半径场，两处收窄（耻骨直肠肌 / 肛门括约肌） |
+| 肚子容器 | [src/container.ts](src/container.ts) | 圆角矩形腔体，sign 距离查询 + A/B 两个开口 + 可渲染边界折线 |
+| 肠道（5 层蛇形盘绕） | [src/tube.ts](src/tube.ts) | 由静止折线做 Chaikin + 弧长等距重采样；距离/抗弯/最大偏转角 34° 约束；重力为 0 |
+| 手形光标施力 | [src/tube.ts](src/tube.ts) / [src/world.ts](src/world.ts) | 沿弧长高斯摊开的弹簧力（平滑形变）；手贴壁时改该处管腔半径（内壁外顶 / 外壁内按） |
+| 肠壁不出肚子 | [src/world.ts](src/world.ts) `confineToBelly` | 中心线节点到容器壁的距离不得小于管径（开口处豁免） |
 | 便便形变 | [src/chunk.ts](src/chunk.ts) | PBD 距离约束 + 2D 极分解形状匹配；`hardness`→刚度，`deformability`→塑性 |
 | 移动 + 旋转 | [src/chunk.ts](src/chunk.ts) | 形状匹配一步给出最佳刚体变换 |
 | 一块切两块/多块 | [src/chunk.ts](src/chunk.ts) `splitChunk` | 最大拉应变 → 垂直切平面 → 断边 → 连通分量 → 多块 |
@@ -54,7 +57,7 @@ $env:DIAG='1'; node demo.ts
 src/pool.ts         SoA 粒子池（Float32Array，热路径零分配）
 src/constraints.ts  XPBD 距离约束集合
 src/chunk.ts        便便块：形状匹配 / 塑性 / 折断切分
-src/tube.ts         运动学肠道：贝塞尔中心线 + 投影 + 摩擦 + 端盖
+src/tube.ts         受重力的肠道物理链：距离/抗弯/最大转角约束 + 手施力 + 投影 + 摩擦
 src/world.ts        总装配：子步循环、湿润度、折断、计分
 src/geom.ts         凸包与偏移，仅用于出图
 demo.ts             演示场景（含极分解自检）

@@ -26,11 +26,6 @@ interface Row {
 
 function run(chunkCount: number, cols: number, rows: number, frames: number): Row {
   const { world, pool, tube } = makeWorld(8192, 65536);
-  tube.applyPose(pool, world.pose);
-  // 把管道拉长，塞得下更多块
-  world.pose.entryY = 40;
-  world.pose.bend = 0.25;
-  tube.applyPose(pool, world.pose);
 
   for (let i = 0; i < chunkCount; i++) {
     const t = 0.02 + (0.94 * i) / Math.max(1, chunkCount - 1);

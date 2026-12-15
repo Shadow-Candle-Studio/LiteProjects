@@ -1,4 +1,4 @@
-"""把 demo.ts 导出的 frames.json 画成 PNG，用于肉眼验证形变/切分是否正确。"""
+"""把 demo.ts 导出的 frames.json 画成 PNG：肚子容器 + 蛇形肠道 + 手。"""
 
 import json
 import math
@@ -12,103 +12,68 @@ OUT = os.path.join(ROOT, "out")
 IMG = os.path.join(OUT, "frames")
 os.makedirs(IMG, exist_ok=True)
 
-W, H = 520, 900
-SCALE = 46.0  # 世界单位 -> 像素
-CX = W / 2 - 6
-CY = H / 2
+W, H = 560, 760
+CX, CY = W / 2, H / 2 + 10
 
 PAPER = (242, 232, 213)
+BELLY_FILL = (233, 221, 200)
+BELLY_WALL = (150, 128, 100)
 TUBE_FILL = (216, 200, 170)
-TUBE_EDGE = (122, 106, 82)
-WATER = (120, 175, 195, 60)
-STATE_COLOR = {
-    "SOLID": (107, 75, 42),
-    "SEMI": (150, 110, 62),
-    "LIQUID": (176, 150, 96),
-}
+TUBE_EDGE = (110, 92, 68)
+HAND = (198, 118, 92)
+HAND_EDGE = (120, 60, 40)
+INK = (70, 58, 42)
 
 
-def to_px(x, y):
-    # 世界 y 轴向上，图像 y 轴向下
-    return (CX + x * SCALE, CY - y * SCALE)
+def make_mapper(belly):
+    # 世界 -> 像素：按肚子大小铺满画布
+    scale = min((W - 60) / (belly["hw"] * 2 + 2.5), (H - 90) / (belly["hh"] * 2 + 2.5))
+
+    def to_px(x, y):
+        return (CX + (x - belly["cx"]) * scale, CY - (y - belly["cy"]) * scale)
+
+    return scale, to_px
 
 
-def tube_walls(frame):
-    xs, ys, rs = frame["tube"]["x"], frame["tube"]["y"], frame["tube"]["r"]
-    n = len(xs)
-    left, right = [], []
-    for i in range(n):
-        i0 = max(0, i - 1)
-        i1 = min(n - 1, i + 1)
-        tx, ty = xs[i1] - xs[i0], ys[i1] - ys[i0]
-        L = math.hypot(tx, ty) or 1e-9
-        nx, ny = -ty / L, tx / L
-        left.append(to_px(xs[i] + nx * rs[i], ys[i] + ny * rs[i]))
-        right.append(to_px(xs[i] - nx * rs[i], ys[i] - ny * rs[i]))
-    return left, right
+def draw_tube(d, pts, r_px):
+    d.line(pts, fill=TUBE_EDGE, width=int(r_px * 2 + 4), joint="curve")
+    d.line(pts, fill=TUBE_FILL, width=int(r_px * 2), joint="curve")
 
 
-def blend(a, b, t):
-    t = max(0.0, min(1.0, t))
-    return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
-
-
-def draw_frame(frame, path, title=None):
+def draw_frame(frame, belly, path, font):
+    scale, to_px = make_mapper(belly)
     img = Image.new("RGB", (W, H), PAPER)
     d = ImageDraw.Draw(img, "RGBA")
 
-    # 水洼
-    w = frame["water"]
-    if w:
-        x, y, rx, ry = w
-        p0 = to_px(x - rx, y + ry)
-        p1 = to_px(x + rx, y - ry)
-        d.ellipse([p0[0], p0[1], p1[0], p1[1]], fill=WATER)
+    # 肚子：填充 + 墙（开口处天然断开）
+    x0, y0 = to_px(belly["cx"] - belly["hw"], belly["cy"] + belly["hh"])
+    x1, y1 = to_px(belly["cx"] + belly["hw"], belly["cy"] - belly["hh"])
+    d.rounded_rectangle([x0, y0, x1, y1], radius=belly["corner"] * scale,
+                        fill=BELLY_FILL, outline=None)
+    for seg in belly["outline"]:
+        pts = [to_px(seg[i], seg[i + 1]) for i in range(0, len(seg), 2)]
+        if len(pts) >= 2:
+            d.line(pts, fill=BELLY_WALL, width=6, joint="curve")
 
-    # 肠道管壁
-    left, right = tube_walls(frame)
-    d.polygon(left + right[::-1], fill=TUBE_FILL, outline=TUBE_EDGE)
-    for wall in (left, right):
-        d.line(wall, fill=TUBE_EDGE, width=3)
+    # 开口标记
+    for i, o in enumerate(belly["openings"]):
+        px, py = to_px(o["x"], o["y"])
+        d.ellipse([px - 7, py - 7, px + 7, py + 7], fill=(120, 150, 110))
+        d.text((px + 10, py - 8), "AB"[i], fill=(70, 110, 70), font=font)
 
-    # 内容物
-    for c in frame["chunks"]:
-        base = STATE_COLOR.get(c["state"], (140, 110, 70))
-        # 越湿越偏冷色
-        col = blend(base, (96, 128, 148), c["wet"] * 0.85)
-        hull = [to_px(p[0], p[1]) for p in c["hull"]]
-        if len(hull) >= 3:
-            d.polygon(hull, fill=col, outline=(48, 34, 22))
-        # 内部结构线：应变越大越红
-        for (ax, ay, bx, by, strain) in c["cons"]:
-            heat = max(0.0, min(1.0, strain / 0.35))
-            line_col = blend((60, 44, 30), (200, 60, 40), heat)
-            d.line([to_px(ax, ay), to_px(bx, by)], fill=line_col, width=1)
+    # 肠道
+    tube = frame["tube"]
+    pts = [to_px(tube["x"][i], tube["y"][i]) for i in range(len(tube["x"]))]
+    draw_tube(d, pts, tube["r"][0] * scale)
 
-    # HUD
-    try:
-        font = ImageFont.truetype("arial.ttf", 17)
-        small = ImageFont.truetype("arial.ttf", 14)
-    except OSError:
-        font = ImageFont.load_default()
-        small = font
-    lines = [
-        f"frame {frame['f']}   angle={frame['angle']:.0f}deg",
-        f"bend={frame['bend']:.2f}  pinch={frame['pinch']:.2f}  push={frame['push']}",
-        f"pieces={len(frame['chunks'])}",
-    ]
-    for i, s in enumerate(lines):
-        d.text((14, 12 + i * 20), s, fill=(70, 58, 42), font=font)
+    # 手
+    if frame.get("hand"):
+        hx, hy = frame["hand"]
+        px, py = to_px(hx, hy)
+        r = 0.5 * scale
+        d.ellipse([px - r, py - r, px + r, py + r], fill=HAND, outline=HAND_EDGE, width=3)
 
-    # 每块的状态
-    y0 = H - 24 * len(frame["chunks"]) - 12
-    for i, c in enumerate(frame["chunks"]):
-        txt = (
-            f"#{c['id']} {c['state']} gen{c['gen']} "
-            f"h={c['hard']:.2f} wet={c['wet']:.2f} strain={c['strain']:.3f}"
-        )
-        d.text((14, y0 + i * 22), txt, fill=(70, 58, 42), font=small)
-
+    d.text((14, 12), f"frame {frame['f']}", fill=INK, font=font)
     img.save(path)
     return img
 
@@ -117,15 +82,20 @@ def main():
     with open(os.path.join(OUT, "frames.json"), "r", encoding="utf-8") as f:
         data = json.load(f)
     frames = data["frames"]
+    belly = data["belly"]
     print(f"{len(frames)} frames")
+
+    try:
+        font = ImageFont.truetype("arial.ttf", 16)
+    except OSError:
+        font = ImageFont.load_default()
 
     images = []
     for fr in frames:
         p = os.path.join(IMG, f"frame_{fr['f']:04d}.png")
-        images.append(draw_frame(fr, p))
+        images.append(draw_frame(fr, belly, p, font))
 
-    # 联系表：挑 8 张
-    idx = [0, 2, 4, 6, 8, 10, 12, 14]
+    idx = [0, 8, 12, 16, 20, 24, 28, 34]
     idx = [i for i in idx if i < len(images)]
     cols = 4
     rows = (len(idx) + cols - 1) // cols
