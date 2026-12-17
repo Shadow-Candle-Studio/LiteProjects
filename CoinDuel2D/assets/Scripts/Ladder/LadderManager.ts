@@ -23,6 +23,7 @@ import { JuiceKit } from '../UI/JuiceKit';
 import { UITweens } from '../UI/UITweens';
 import { SoundManager } from '../SoundManager';
 import { LadderContent } from './LadderContent';
+import { CoinFlowLight } from './CoinFlowLight';
 import { dealFaces, legalTargets, MatchFace } from './LadderContentSchema';
 import type { LadderTier } from './LadderContentSchema';
 
@@ -88,6 +89,8 @@ export class LadderManager extends Component {
 
     /** Every coin on the table, shooter included. */
     private _coins: Node[] = [];
+    /** 当前挂着流光效果的硬币（= 可发射硬币）。 */
+    private _flowCoin: Node | null = null;
     private _faces = new Map<Node, MatchFace>();
     private _shooter: Node | null = null;
     /** Legal targets for the current turn (computed at turn start). */
@@ -193,6 +196,8 @@ export class LadderManager extends Component {
         if (this._state !== 'player' && this._state !== 'ai') return;
         this._state = 'resolving';
         this._showLegal(false);
+        // 已出手，飞行途中熄灭流光（结算后由 _beginTurn 重新点亮）。
+        this._setFlowOn(null);
         this._refreshHud();
     }
 
@@ -320,6 +325,8 @@ export class LadderManager extends Component {
         this._computeLegal();
         gl.waitingPlayerOperation();
         gl.setOnlyCoinInteractive(this._shooter);
+        // 当前可发射硬币显示流光。
+        this._setFlowOn(this._shooter);
         if (side === 'player') this._showLegal(true);
         this._refreshHud();
         this._refreshPassButton();
@@ -416,8 +423,27 @@ export class LadderManager extends Component {
         this._result = result;
         this._turnToken++;
         this._showLegal(false);
+        this._setFlowOn(null);
         this.setHudVisible(false);
         this._gl?.endLadderRound(result === 'win');
+    }
+
+    /**
+     * 把「流光」效果挂到当前可发射的硬币上（传 null 表示全部熄灭）。
+     * 只在回合进行中点亮，出手飞行途中熄灭。
+     */
+    private _setFlowOn(coin: Node | null): void {
+        const prev = this._flowCoin;
+        this._flowCoin = null;
+        if (prev && prev.isValid && prev !== coin) {
+            const f = prev.getComponent(CoinFlowLight);
+            if (f) f.enabled = false;
+        }
+        if (!coin || !coin.isValid) return;
+        let f = coin.getComponent(CoinFlowLight);
+        if (!f) f = coin.addComponent(CoinFlowLight);
+        f.enabled = true;
+        this._flowCoin = coin;
     }
 
     // ── helpers ──────────────────────────────────────────────────────────
