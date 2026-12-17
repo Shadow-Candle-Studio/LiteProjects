@@ -52,6 +52,26 @@ export type LadderSkinApplier = (coin: Node, memeKey: string) => void;
 
 interface Obstacle { x: number; y: number; r: number }
 
+/** AI「模拟人类拖拽瞄准」的进行中状态：瞄准线从随机角度扫向真实发射角。 */
+interface AiAimState {
+    /** 出手/换回合时作废（= _turnToken 快照）。 */
+    token: number;
+    shooter: Node;
+    /** 真正要发射的角度。 */
+    angle: number;
+    /** 起始随机角度。 */
+    start: number;
+    /** 发射速度（像素/秒）。 */
+    speed: number;
+    /** 已扫掠秒数。 */
+    t: number;
+    /** 扫掠总时长（秒）。 */
+    dur: number;
+    /** 手抖噪声的两个随机相位。 */
+    p1: number;
+    p2: number;
+}
+
 /**
  * 天梯「配对模式」控制器（玩家 vs AI，共享一枚发射硬币，每发轮换）。
  *
@@ -68,6 +88,13 @@ interface Obstacle { x: number; y: number; r: number }
  */
 @ccclass('LadderManager')
 export class LadderManager extends Component {
+    /** AI 瞄准：从随机角度扫到真实发射角的时长（秒）。 */
+    private static readonly AI_AIM_SWEEP = 0.75;
+    /** AI 瞄准起始角度相对真实角度的最大随机偏差（弧度）。 */
+    private static readonly AI_AIM_SWING = 1.0;
+    /** AI 瞄准时的手抖噪声幅度（弧度），越小越稳。 */
+    private static readonly AI_AIM_NOISE = 0.045;
+
     @property({ tooltip: '每回合限时（秒）' })
     public turnSeconds: number = 10;
 
@@ -91,6 +118,8 @@ export class LadderManager extends Component {
     private _coins: Node[] = [];
     /** 当前挂着流光效果的硬币（= 可发射硬币）。 */
     private _flowCoin: Node | null = null;
+    /** AI 瞄准动画进行中（null = 没在瞄准）。 */
+    private _aiAim: AiAimState | null = null;
     private _faces = new Map<Node, MatchFace>();
     private _shooter: Node | null = null;
     /** Legal targets for the current turn (computed at turn start). */
@@ -254,12 +283,16 @@ export class LadderManager extends Component {
         if (this._state !== 'player' && this._state !== 'ai') return;
         if (!this._gl || this._paused) return;
 
+        // AI 瞄准动画：扫掠过程中 state 仍是 'ai'，回合倒计时照走（像真人也在限时内出手）。
+        if (this._state === 'ai' && this._stepAiAim(deltaTime)) return; // 已发射，state → resolving
+
         this._timeLeft -= deltaTime;
         this._tickLowTime();
         this._refreshHud();
         if (this._timeLeft > 0) return;
 
         // Time up = a miss: shooter stays, multiplier resets, turn passes.
+        this._cancelAiAim(true); // 瞄准途中超时：收掉瞄准线
         const side = this._currentSide;
         if (side === 'player') {
             this._shooter?.getComponent(CoinController)?.cancelDrag();
@@ -308,6 +341,7 @@ export class LadderManager extends Component {
 
     private _beginTurn(side: LadderSide): void {
         if (this._state === 'ended' || !this._gl) return;
+        this._cancelAiAim(true); // 新回合：清掉上一回合可能残留的 AI 瞄准线
         if (!this._isLive(this._shooter)) {
             // Should not happen (the table is closed), but never leave a turn without a shooter.
             this._shooter = this._liveCoins()[0] ?? null;
@@ -413,12 +447,94 @@ export class LadderManager extends Component {
         const dist = Math.hypot(target.position.x - origin.x, target.position.y - origin.y);
         const speed = Math.min(900, Math.max(500, dist * 4)) * Math.max(0.2, this.aiShotPower);
 
-        this._state = 'resolving';
+        // 不直接出手：先模拟人类拖拽瞄准（显示瞄准线/碰撞点，扫到真实角度再发射）。
+        this._startAiAim(angle, speed);
+    }
+
+    /** 开始「模拟人类瞄准」：瞄准线从一个随机角度扫到真实发射角。 */
+    private _startAiAim(angle: number, speed: number): void {
+        const shooter = this._shooter;
+        if (!this._gl || !shooter || !shooter.isValid) { this._fireAiShot(angle, speed); return; }
+
+        const swing = LadderManager.AI_AIM_SWING * (0.45 + Math.random() * 0.55);
+        const start = angle + (Math.random() < 0.5 ? -1 : 1) * swing;
+        this._aiAim = {
+            token: this._turnToken,
+            shooter,
+            angle,
+            start,
+            speed,
+            t: 0,
+            dur: Math.max(0.35, LadderManager.AI_AIM_SWEEP * (0.8 + Math.random() * 0.4)),
+            p1: Math.random() * Math.PI * 2,
+            p2: Math.random() * Math.PI * 2,
+        };
+        // 第一帧就画出瞄准线，避免先空一拍。
+        this._drawAiAim(shooter, start, speed);
+    }
+
+    /** 推进瞄准动画：缓动扫向真实角度 + 低频手抖噪声，到位后发射。返回是否已发射。 */
+    private _stepAiAim(dt: number): boolean {
+        const a = this._aiAim;
+        if (!a) return false;
+        if (a.token !== this._turnToken || this._state !== 'ai' || !a.shooter.isValid || !this._isLive(a.shooter)) {
+            this._cancelAiAim(true);
+            return false;
+        }
+
+        a.t += dt;
+        const p = Math.min(1, a.t / a.dur);
+        // ease-out：先大幅甩过去，再慢慢对准，像人在微调。
+        const ease = 1 - Math.pow(1 - p, 2.4);
+        const base = a.start + (a.angle - a.start) * ease;
+        // 手抖：两条不同频率的低频正弦叠加（不是逐帧随机，避免高频闪烁），
+        // 幅度随接近而衰减，但发射瞬间仍留一点，出手角 = 屏幕上看到的角度。
+        const wob = Math.sin(a.t * 11 + a.p1) * 0.6 + Math.sin(a.t * 17.3 + a.p2) * 0.4;
+        const ang = base + wob * LadderManager.AI_AIM_NOISE * (1 - 0.85 * p);
+
+        this._drawAiAim(a.shooter, ang, a.speed);
+        if (p < 1) return false;
+        this._fireAiShot(ang, a.speed);
+        return true;
+    }
+
+    /** 用玩家同一套画法（drawAimLine）画出 AI 当前的瞄准线与碰撞点预览。 */
+    private _drawAiAim(shooter: Node, angle: number, speed: number): void {
+        const gl = this._gl;
+        if (!gl) return;
+        // drawAimLine 的 dir 长度 = 拖拽距离；玩家速度 = 拖拽距离 × velocityFactor，故反推回去，
+        // 这样瞄准线长度、力量反馈配色、碰撞点预览都与实际发射一致。
+        const len = speed / Math.max(0.01, gl.velocityFactor);
+        gl.drawAimLine(
+            shooter.position.x,
+            shooter.position.y,
+            Math.cos(angle) * len,
+            Math.sin(angle) * len,
+            shooter,
+        );
+    }
+
+    /** 收掉瞄准动画并（可选）清掉瞄准线。 */
+    private _cancelAiAim(clearLine: boolean): void {
+        if (!this._aiAim && !clearLine) return;
+        this._aiAim = null;
+        if (clearLine) this._gl?.clearAimLine();
+    }
+
+    /** 按屏幕上最后画出的角度真正发射。 */
+    private _fireAiShot(angle: number, speed: number): void {
+        const gl = this._gl;
+        const shooter = this._shooter;
+        this._aiAim = null;
+        if (!gl || !shooter || !shooter.isValid) return;
+        gl.clearAimLine();
+        // 不预置 resolving：交给 onShotLaunched（熄灭流光、刷新 HUD）。
         gl.launchCoin(shooter, new Vec2(Math.cos(angle) * speed, Math.sin(angle) * speed));
     }
 
     private _finish(result: LadderResult): void {
         if (this._state === 'ended') return;
+        this._cancelAiAim(true);
         this._state = 'ended';
         this._result = result;
         this._turnToken++;
