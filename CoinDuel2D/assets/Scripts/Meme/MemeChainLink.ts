@@ -161,8 +161,8 @@ export class MemeChainLink extends Component {
 
     /**
      * Resolve chain-link elimination starting from `anchor` (the coin just hit).
-     * Pops every chained matching coin sequentially with VFX/SFX, keeping `anchor` alive
-     * as the next shooter (unless clearing the chain wins the round).
+     * Swells all linked matching coins together in a short lock-on beat, then pops
+     * and removes EVERY chained coin at the exact same instant!
      */
     public resolveFromAnchor(anchor: Node | null | undefined, cb: ChainResolveCallbacks): void {
         const gl = this._gl;
@@ -185,144 +185,128 @@ export class MemeChainLink extends Component {
 
         const token = ++this._cascadeToken;
         this._isCascading = true;
-        const total = steps.length;
         const anchorMeta = (anchor as CoinWithLink).__memeLink;
         const beamColor = anchorMeta?.profile.accent ?? SKETCH_YELLOW;
 
-        // 1. Anticipation lock-on beat: draw the entire chain path in bold pencil + punch the anchor coin!
+        // Collect EVERY coin in the chain (the struck anchor + all linked coins) so all of them vanish together!
+        const allTargets: Node[] = [anchor];
+        const seen = new Set<Node>([anchor]);
+        for (const st of steps) {
+            const n = nodeById.get(st.toId);
+            if (n?.isValid && n.active && !seen.has(n)) {
+                seen.add(n);
+                allTargets.push(n);
+            }
+        }
+        const total = allTargets.length;
+
+        // 1. Synchronized lock-on anticipation beat (0.13s):
+        //    Light up the entire chain path and swell ALL coins (anchor + linked) together!
         for (const st of steps) {
             this._activeBeams.push({
                 x0: st.fromX, y0: st.fromY, x1: st.toX, y1: st.toY,
-                color: beamColor,
-                ttl: 0.42 + st.stepIndex * 0.08,
-                maxTtl: 0.42 + st.stepIndex * 0.08,
+                color: total >= 4 ? SKETCH_RED : beamColor,
+                ttl: 0.48,
+                maxTtl: 0.48,
             });
         }
-        UITweens.punch(anchor, 1.32, 0.14);
-        UITweens.sfx('tick', 1.2);
+        for (const coin of allTargets) {
+            if (!coin?.isValid || !coin.active) continue;
+            const ctrl = coin.getComponent(CoinController);
+            if (ctrl) ctrl.isKnockingOut = true;
+            const rb = coin.getComponent(RigidBody2D);
+            if (rb) rb.linearVelocity = new Vec2(0, 0);
+            Tween.stopAllByTarget(coin);
+            const s0 = coin.scale.x || 1;
+            tween(coin)
+                .to(0.12, { scale: new Vec3(s0 * 1.38, s0 * 1.38, 1) }, { easing: 'backOut' })
+                .start();
+        }
+        UITweens.sfx('tick', 1.25);
         Haptics.tap();
 
-        let lastPopX = anchor.position.x;
-        let lastPopY = anchor.position.y;
-
-        // 2. Sequential comic-book domino pop (accelerating on big chains!)
-        const popStep = (idx: number) => {
+        // 2. Simultaneous detonation: anchor AND all linked coins disappear on the exact same frame!
+        this.scheduleOnce(() => {
             if (token !== this._cascadeToken || !this.isValid || !gl.isValid) {
                 this._isCascading = false;
                 return;
             }
-            if (idx >= steps.length) {
-                // Guarantee every popped coin is deactivated before victory / turn-end counts run.
-                for (const st of steps) {
-                    const n = nodeById.get(st.toId);
-                    if (n?.isValid && n.active) {
-                        Tween.stopAllByTarget(n);
-                        n.active = false;
-                        n.removeFromParent();
-                        n.destroy();
-                    }
-                }
-                // Finale payoff stamp for multi-coin chains (2+ popped = 3×+ total chain)
-                if (total >= 2 && gl.coinGroup?.isValid) {
-                    this._spawnComicStamp(
-                        gl.coinGroup,
-                        lastPopX,
-                        lastPopY + 48,
-                        `×${total + 1} CHAIN CLEAR!`,
-                        SKETCH_YELLOW,
-                        true,
-                    );
-                    gl.hitEffectManager?.shakeCamera(0.22, new Vec2(0, 1), Math.min(24, 12 + total * 1.5));
-                    Haptics.combo(Math.min(6, total + 2));
-                }
-                this._isCascading = false;
-                cb.onComplete(total);
-                return;
+
+            let sumX = 0;
+            let sumY = 0;
+            let poppedCount = 0;
+            const burstCol = total >= 5 ? SKETCH_RED : (total >= 3 ? SKETCH_YELLOW : beamColor);
+
+            for (const st of steps) {
+                this._activeBeams.push({
+                    x0: st.fromX, y0: st.fromY, x1: st.toX, y1: st.toY,
+                    color: burstCol,
+                    ttl: 0.42,
+                    maxTtl: 0.42,
+                });
             }
 
-            const step = steps[idx];
-            const target = nodeById.get(step.toId);
-            const fromNode = nodeById.get(step.fromId);
-            const fx = fromNode?.isValid ? fromNode.position.x : step.fromX;
-            const fy = fromNode?.isValid ? fromNode.position.y : step.fromY;
-            const tx = target?.isValid ? target.position.x : step.toX;
-            const ty = target?.isValid ? target.position.y : step.toY;
-            lastPopX = tx;
-            lastPopY = ty;
+            for (let i = 0; i < allTargets.length; i++) {
+                const target = allTargets[i];
+                if (!target?.isValid || !target.active) continue;
+                const tx = target.position.x;
+                const ty = target.position.y;
+                poppedCount++;
+                sumX += tx;
+                sumY += ty;
 
-            // Thick hand-drawn lightning crayon bolt connecting from -> to
-            this._activeBeams.push({
-                x0: fx, y0: fy, x1: tx, y1: ty,
-                color: step.stepIndex >= 4 ? SKETCH_RED : beamColor,
-                ttl: 0.62,
-                maxTtl: 0.62,
-            });
-
-            if (target?.isValid && target.active) {
-                // Musical rising-pitch pop + extra heavy punch every 3rd step
-                const pitch = Math.min(2.2, 1.0 + step.stepIndex * 0.11);
-                SoundManager.instance?.playCollisionCoin(pitch);
-                if (step.stepIndex >= 3 && step.stepIndex % 2 === 1) {
-                    UITweens.sfx('clink', Math.min(2.0, 1.1 + step.stepIndex * 0.08));
-                }
-                Haptics.combo(Math.min(6, step.stepIndex + 1));
-                gl.hitEffectManager?.shakeCamera(
-                    0.13,
-                    new Vec2(tx - fx, ty - fy),
-                    Math.min(22, 8 + step.stepIndex * 2.0),
-                );
-
-                // Hand-drawn comic starburst + flying crayon scribble confetti
-                const burstCol = step.stepIndex >= 5 ? SKETCH_RED : (step.stepIndex >= 2 ? SKETCH_YELLOW : beamColor);
+                // Simultaneous hand-drawn comic starburst + crayon confetti on every coin in the chain
                 this._starbursts.push({
                     x: tx, y: ty,
-                    r: 36 + Math.min(34, step.stepIndex * 5),
+                    r: 40 + Math.min(34, total * 4),
                     color: burstCol,
-                    seed: step.stepIndex * 37 + Math.round(Math.abs(tx + ty)),
-                    ttl: 0.30,
-                    maxTtl: 0.30,
+                    seed: (i + 1) * 37 + Math.round(Math.abs(tx + ty)),
+                    ttl: 0.34,
+                    maxTtl: 0.34,
                 });
-                this._spawnCrayonConfetti(tx, ty, burstCol, 8 + Math.min(10, step.stepIndex * 2));
+                this._spawnCrayonConfetti(tx, ty, burstCol, 10 + Math.min(8, total));
 
-                // Crooked hand-drawn comic callout sticker
-                const label = step.stepIndex >= 9
-                    ? `UNSTOPPABLE ×${step.stepIndex + 1}!!`
-                    : step.stepIndex >= 5
-                        ? `CRAZY ×${step.stepIndex + 1}!`
-                        : step.stepIndex >= 2
-                            ? `CHAIN ×${step.stepIndex + 1}!`
-                            : `POP ×2!`;
-                this._spawnComicStamp(gl.coinGroup, tx, ty + 30, label, burstCol, step.stepIndex >= 4);
-
-                // Notify game logic immediately so score & win counts stay 100% in sync,
-                // then do a 45ms inflate-pop before removing the coin node!
-                cb.onCoinEliminated?.(target, step.stepIndex, total);
+                cb.onCoinEliminated?.(target, poppedCount, total);
 
                 if (target.isValid) {
-                    const ctrl = target.getComponent(CoinController);
-                    if (ctrl) ctrl.isKnockingOut = true;
-                    const rb = target.getComponent(RigidBody2D);
-                    if (rb) rb.linearVelocity = new Vec2(0, 0);
                     Tween.stopAllByTarget(target);
-                    const s0 = target.scale.x || 1;
-                    tween(target)
-                        .to(0.045, { scale: new Vec3(s0 * 1.42, s0 * 1.42, 1) }, { easing: 'quadOut' })
-                        .call(() => {
-                            if (target.isValid) {
-                                target.active = false;
-                                target.removeFromParent();
-                                target.destroy();
-                            }
-                        })
-                        .start();
+                    target.active = false;
+                    target.removeFromParent();
+                    target.destroy();
                 }
             }
 
-            const delay = Math.max(0.06, 0.125 - idx * 0.006);
-            this.scheduleOnce(() => popStep(idx + 1), delay);
-        };
+            // Immediately clear preview arrows/rings so nothing lingers on vanished coins
+            this._overlayGfx?.clear();
 
-        this.scheduleOnce(() => popStep(0), 0.13);
+            if (poppedCount > 0) {
+                const cx = sumX / poppedCount;
+                const cy = sumY / poppedCount;
+                const pitch = Math.min(2.1, 1.05 + poppedCount * 0.12);
+                SoundManager.instance?.playCollisionCoin(pitch);
+                if (poppedCount >= 2) {
+                    UITweens.sfx('clink', Math.min(2.0, 1.15 + poppedCount * 0.08));
+                }
+                Haptics.combo(Math.min(6, poppedCount + 1));
+                gl.hitEffectManager?.shakeCamera(
+                    0.22,
+                    new Vec2(0, 1),
+                    Math.min(26, 10 + poppedCount * 2.2),
+                );
+
+                const label = poppedCount >= 10
+                    ? `UNSTOPPABLE ×${poppedCount}!!`
+                    : poppedCount >= 6
+                        ? `CRAZY ×${poppedCount}!!`
+                        : poppedCount >= 3
+                            ? `×${poppedCount} CHAIN POP!`
+                            : `×2 CHAIN POP!`;
+                this._spawnComicStamp(gl.coinGroup, cx, cy + 38, label, burstCol, poppedCount >= 3);
+            }
+
+            this._isCascading = false;
+            cb.onComplete(poppedCount);
+        }, 0.13);
     }
 
     protected update(dt: number): void {

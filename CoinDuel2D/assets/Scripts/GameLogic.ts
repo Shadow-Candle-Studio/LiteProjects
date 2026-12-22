@@ -2803,17 +2803,25 @@ export class GameLogic extends Component {
                         }
                     };
 
-                    // 消消乐连线消除：检查被击中的硬币沿朝向是否能串起同款/同色硬币连消！
+                    // 消消乐连线消除：检查被击中的硬币沿朝向是否能串起同款/同色硬币同步连消！
                     const chain = MemeChainLink.instance;
                     if (chain && this._lastHitCoin?.isValid && this._lastHitCoin.active) {
+                        let chainBonus = 0;
                         chain.resolveFromAnchor(this._lastHitCoin, {
                             onCoinEliminated: (_coin, stepIndex) => {
-                                const bonus = 120 * stepIndex;
-                                this.score += bonus;
-                                this.onScoreUpdate?.(this.score, stepIndex + 1);
+                                chainBonus += 120 * stepIndex;
                                 this._run?.onCoinCleared();
                             },
-                            onComplete: () => finishTurn(),
+                            onComplete: (eliminated) => {
+                                if (eliminated > 0) {
+                                    this._lastHitCoin = null;
+                                    if (chainBonus > 0) {
+                                        this.score += chainBonus;
+                                        this.onScoreUpdate?.(this.score, eliminated);
+                                    }
+                                }
+                                finishTurn();
+                            },
                         });
                     } else {
                         finishTurn();

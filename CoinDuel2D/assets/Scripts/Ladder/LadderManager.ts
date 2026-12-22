@@ -378,10 +378,11 @@ export class LadderManager extends Component {
             // Resolve Meme Chain-Link ("消消乐"连线消除) before checking victory / next turn.
             const finishLegalHit = () => {
                 if (this._state === 'ended' || this._finishing || !this._gl?.isValid) return;
-                // Hit the last coin → that side wins outright.
-                const remaining = this._liveCoins().filter((c) => c !== first);
-                if (remaining.length === 0) {
-                    this._fxCaption(first.position.clone(), LadderContent.t('ladder_last_coin'), SCORE_GOLD, 40);
+                const live = this._liveCoins();
+                // 0 or 1 coin left → that side wins outright!
+                if (live.length <= 1) {
+                    const winPos = live[0]?.isValid ? live[0].position.clone() : fxAt.clone();
+                    this._fxCaption(winPos, LadderContent.t('ladder_last_coin'), SCORE_GOLD, 40);
                     this._gl.hitEffectManager?.shakeCamera(0.4, new Vec2(0, 1), 24);
                     this._refreshHud();
                     this._finishing = true;
@@ -391,10 +392,17 @@ export class LadderManager extends Component {
                     return;
                 }
 
+                // If the struck anchor coin also popped in the chain, pick a surviving coin as next shooter.
+                if (!this._shooter?.isValid || !this._shooter.active) {
+                    this._shooter = live[0];
+                }
+                const nextShooter = this._shooter;
+                const remaining = live.filter((c) => c !== nextShooter);
+
                 // Final-coin checkmate: if only 1 target coin remains and it shares neither color nor meme
                 // with the new shooter, the last round's hitter (this side) wins immediately.
-                if (remaining.length === 1) {
-                    const ff = this._faces.get(first);
+                if (remaining.length === 1 && nextShooter) {
+                    const ff = this._faces.get(nextShooter);
                     const rf = this._faces.get(remaining[0]);
                     if (ff && rf && !facesMatch(ff, rf)) {
                         this._fxCaption(remaining[0].position.clone(), 'NO MATCH · LAST HIT WINS', SCORE_GOLD, 32);
