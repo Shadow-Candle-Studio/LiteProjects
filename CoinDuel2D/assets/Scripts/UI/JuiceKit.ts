@@ -127,6 +127,302 @@ export class JuiceKit {
             .start();
     }
 
+    /**
+     * Anime-style heavy smash impact:
+     *  - high-contrast impact-frame flash (white-gold core + dark ink flash on heavy hits)
+     *  - jagged manga starburst spikes
+     *  - double directional shockwave rings
+     *  - forward cone of glowing speed-sparks
+     *  - bold comic word ("SMASH!", "POW!", "BAM!", "WHAM!") on big hits
+     */
+    public static animeSmash(parent: Node | null, at: Vec3, dirX: number, dirY: number, strength = 0.8): void {
+        if (!parent?.isValid) return;
+        const k = Math.max(0.3, Math.min(1, strength));
+        const heavy = k >= 0.65;
+
+        // 1. Brief anime impact-frame flash across the board on heavy smashes (~55ms).
+        if (heavy) {
+            const flash = JuiceKit._spawn(parent, 'Fx_ImpactFrame', new Vec3(0, 0, 0));
+            const fg = flash.addComponent(Graphics);
+            const fState = { t: 0 };
+            const drawFlash = () => {
+                if (!fg.isValid) return;
+                const t = fState.t;
+                fg.clear();
+                // First half: crisp white flash; second half: fast fade.
+                const alpha = Math.round((t < 0.35 ? 115 : 115 * (1 - (t - 0.35) / 0.65)) * k);
+                if (alpha <= 0) return;
+                fg.fillColor = new Color(255, 252, 235, alpha);
+                fg.rect(-1200, -900, 2400, 1800);
+                fg.fill();
+            };
+            drawFlash();
+            tween(fState)
+                .to(0.085, { t: 1 }, { onUpdate: drawFlash })
+                .call(() => JuiceKit._kill(flash))
+                .start();
+        }
+
+        // 2. Manga starburst spikes + double shockwave + directional speed-sparks.
+        const node = JuiceKit._spawn(parent, 'Fx_AnimeSmash', at);
+        const baseAngle = Math.atan2(dirY, dirX);
+        const g = node.addComponent(Graphics);
+
+        const spikeCount = heavy ? 12 : 8;
+        const spikes = Array.from({ length: spikeCount }, (_, i) => {
+            const a = (Math.PI * 2 * i) / spikeCount + (Math.random() - 0.5) * 0.25;
+            // Stretch spikes further along the punch axis so the blow feels directional.
+            const align = Math.abs(Math.cos(a - baseAngle));
+            const len = (55 + Math.random() * 55 + align * 45) * (0.65 + 0.55 * k);
+            const halfW = (0.09 + Math.random() * 0.06) * (heavy ? 1.15 : 0.9);
+            return { a, len, halfW };
+        });
+
+        const sparkCount = heavy ? 12 : 7;
+        const sparks = Array.from({ length: sparkCount }, () => {
+            // Mostly forward cone along the impact direction, with a few stray back-sparks.
+            const spread = (Math.random() < 0.8 ? 1.35 : Math.PI) * (Math.random() * 2 - 1);
+            const a = baseAngle + spread;
+            const dist = (90 + Math.random() * 110) * (0.6 + 0.6 * k);
+            const tail = 18 + Math.random() * 24 * k;
+            return { a, dist, tail };
+        });
+
+        const state = { t: 0 };
+        const draw = () => {
+            if (!g.isValid) return;
+            const t = state.t;
+            g.clear();
+
+            const fade = Math.max(0, 1 - t);
+            const sharpFade = Math.max(0, 1 - t * 1.45);
+
+            // Outer golden-orange shockwave ring (trails slightly behind the white ring)
+            if (t > 0.06) {
+                const rt = Math.min(1, (t - 0.06) / 0.94);
+                const rOut = (22 + 125 * k * rt);
+                const aOut = Math.round(235 * (1 - rt));
+                g.strokeColor = new Color(255, 165, 40, aOut);
+                g.lineWidth = Math.max(2, (11 - 9 * rt) * k);
+                g.circle(0, 0, rOut);
+                g.stroke();
+            }
+
+            // Inner white directional shockwave ring
+            const rIn = (16 + 98 * k * t);
+            g.strokeColor = new Color(255, 255, 255, Math.round(255 * fade));
+            g.lineWidth = Math.max(2, (10 - 8 * t) * k + 1);
+            g.circle(0, 0, rIn);
+            g.stroke();
+
+            // Manga jagged starburst (snaps out fast, shrinks/fades quickly)
+            if (sharpFade > 0.02) {
+                const grow = Math.min(1, t * 5.5);
+                const alpha = Math.round(255 * sharpFade);
+                // Dark ink backing for anime contrast
+                g.fillColor = new Color(24, 16, 12, Math.round(alpha * 0.85));
+                for (const s of spikes) {
+                    const tip = s.len * (0.45 + 0.65 * grow);
+                    const inner = 12 * (1 - t * 0.5);
+                    g.moveTo(Math.cos(s.a - s.halfW * 1.35) * inner, Math.sin(s.a - s.halfW * 1.35) * inner);
+                    g.lineTo(Math.cos(s.a) * (tip + 7), Math.sin(s.a) * (tip + 7));
+                    g.lineTo(Math.cos(s.a + s.halfW * 1.35) * inner, Math.sin(s.a + s.halfW * 1.35) * inner);
+                    g.close();
+                }
+                g.fill();
+
+                // Bright gold-white inner spikes
+                g.fillColor = new Color(255, 238, 120, alpha);
+                for (const s of spikes) {
+                    const tip = s.len * (0.45 + 0.65 * grow);
+                    const inner = 8 * (1 - t * 0.5);
+                    g.moveTo(Math.cos(s.a - s.halfW) * inner, Math.sin(s.a - s.halfW) * inner);
+                    g.lineTo(Math.cos(s.a) * tip, Math.sin(s.a) * tip);
+                    g.lineTo(Math.cos(s.a + s.halfW) * inner, Math.sin(s.a + s.halfW) * inner);
+                    g.close();
+                }
+                g.fill();
+
+                // Hot white core flash
+                g.fillColor = new Color(255, 255, 255, alpha);
+                g.circle(0, 0, (18 + 20 * k) * sharpFade);
+                g.fill();
+            }
+
+            // Flying speed-spark streaks along impact cone
+            const sparkAlpha = Math.round(255 * fade);
+            g.strokeColor = new Color(255, 245, 160, sparkAlpha);
+            g.lineWidth = Math.max(1.5, 4.5 * k * fade);
+            for (const sp of sparks) {
+                const head = 14 + sp.dist * t;
+                const back = Math.max(6, head - sp.tail * (1 - t * 0.6));
+                const c = Math.cos(sp.a);
+                const s = Math.sin(sp.a);
+                g.moveTo(c * back, s * back);
+                g.lineTo(c * head, s * head);
+            }
+            g.stroke();
+        };
+
+        draw();
+        tween(state)
+            .to(heavy ? 0.28 : 0.2, { t: 1 }, { easing: 'quadOut', onUpdate: draw })
+            .call(() => JuiceKit._kill(node))
+            .start();
+
+        // 3. Comic punch word on heavy hits.
+        if (heavy) {
+            const words = ['SMASH!', 'POW!', 'BAM!', 'WHAM!'];
+            const word = words[Math.floor(Math.random() * words.length)];
+            const pos = new Vec3(at.x + dirX * 18, at.y + dirY * 18 + 22, at.z);
+            JuiceKit.caption(parent, pos, word, new Color(255, 225, 65, 255), Math.round(34 + 10 * k), false);
+        }
+    }
+
+    /**
+     * Clean, high-contrast last-coin finisher (no visual clutter):
+     *  - brief crisp white impact flash (~70ms)
+     *  - single razor crescent arc perpendicular to the hit
+     *  - crisp white shockwave ring with dark contrast rim
+     *  - 8 tight directional spark streaks along the hit axis
+     *  - clean bold "K.O." stamp (sans-serif, no wobble)
+     */
+    public static lastCoinFinisher(parent: Node | null, at: Vec3, dirX: number, dirY: number): void {
+        if (!parent?.isValid) return;
+
+        // 1. Subtle, crisp single impact flash (~75ms).
+        const flash = JuiceKit._spawn(parent, 'Fx_FinisherFrame', new Vec3(0, 0, 0));
+        const fg = flash.addComponent(Graphics);
+        const fState = { t: 0 };
+        const drawFlash = () => {
+            if (!fg.isValid) return;
+            const t = fState.t;
+            fg.clear();
+            const alpha = Math.round(125 * Math.pow(1 - t, 2));
+            if (alpha <= 0) return;
+            fg.fillColor = new Color(255, 255, 255, alpha);
+            fg.rect(-1400, -1000, 2800, 2000);
+            fg.fill();
+        };
+        drawFlash();
+        tween(fState)
+            .to(0.08, { t: 1 }, { onUpdate: drawFlash })
+            .call(() => JuiceKit._kill(flash))
+            .start();
+
+        // 2. Crisp directional shockwave + razor arc + 8 clean forward streaks.
+        const node = JuiceKit._spawn(parent, 'Fx_LastCoinFinisher', at);
+        const baseAngle = Math.atan2(dirY, dirX);
+        const g = node.addComponent(Graphics);
+
+        const streaks = Array.from({ length: 8 }, (_, i) => {
+            const spread = ((i / 7) - 0.5) * 1.15 + (Math.random() - 0.5) * 0.08;
+            return {
+                a: baseAngle + spread,
+                dist: 135 + Math.random() * 95,
+                tail: 24 + Math.random() * 18,
+            };
+        });
+
+        const state = { t: 0 };
+        const draw = () => {
+            if (!g.isValid) return;
+            const t = state.t;
+            g.clear();
+
+            const fade = Math.max(0, 1 - t);
+            const easeOut = 1 - Math.pow(1 - t, 3);
+
+            // Crisp expanding ring with subtle dark rim so it reads sharply on green felt
+            const r = 18 + 185 * easeOut;
+            const ringA = Math.round(240 * Math.pow(fade, 1.2));
+            if (ringA > 4) {
+                g.strokeColor = new Color(18, 22, 28, Math.round(ringA * 0.55));
+                g.lineWidth = Math.max(2, 11 * (1 - t * 0.75));
+                g.circle(0, 0, r);
+                g.stroke();
+
+                g.strokeColor = new Color(255, 255, 255, ringA);
+                g.lineWidth = Math.max(1.5, 6 * (1 - t * 0.75));
+                g.circle(0, 0, r);
+                g.stroke();
+            }
+
+            // Razor crescent slash perpendicular to impact vector (fast snap, ~180ms)
+            if (t < 0.45) {
+                const st = t / 0.45;
+                const sa = Math.round(255 * (1 - st));
+                const perp = baseAngle + Math.PI / 2;
+                const halfSpan = (55 + 95 * (1 - Math.pow(1 - st, 2)));
+                const thickness = Math.max(1.5, 10 * (1 - st));
+                const c = Math.cos(perp);
+                const s = Math.sin(perp);
+                const fwdX = Math.cos(baseAngle) * (8 * st);
+                const fwdY = Math.sin(baseAngle) * (8 * st);
+
+                g.strokeColor = new Color(255, 245, 200, sa);
+                g.lineWidth = thickness;
+                g.moveTo(fwdX - c * halfSpan, fwdY - s * halfSpan);
+                g.lineTo(fwdX + c * halfSpan, fwdY + s * halfSpan);
+                g.stroke();
+
+                // Clean hot core dot
+                g.fillColor = new Color(255, 255, 255, sa);
+                g.circle(0, 0, 22 * (1 - st));
+                g.fill();
+            }
+
+            // 8 tight directional spark streaks
+            const sparkA = Math.round(235 * fade);
+            if (sparkA > 4) {
+                g.strokeColor = new Color(255, 248, 220, sparkA);
+                g.lineWidth = Math.max(1.5, 3.8 * fade);
+                for (const sp of streaks) {
+                    const head = 22 + sp.dist * easeOut;
+                    const back = Math.max(10, head - sp.tail * (1 - t * 0.55));
+                    g.moveTo(Math.cos(sp.a) * back, Math.sin(sp.a) * back);
+                    g.lineTo(Math.cos(sp.a) * head, Math.sin(sp.a) * head);
+                }
+                g.stroke();
+            }
+        };
+
+        draw();
+        tween(state)
+            .to(0.42, { t: 1 }, { onUpdate: draw })
+            .call(() => JuiceKit._kill(node))
+            .start();
+
+        // 3. Clean bold sans-serif "K.O." stamp (no wobble, no Comic Sans).
+        const stamp = JuiceKit._spawn(parent, 'Fx_FinisherStamp', new Vec3(at.x, at.y + 42, at.z));
+        stamp.getComponent(UITransform)!.setContentSize(220, 64);
+        const lbl = stamp.addComponent(Label);
+        lbl.useSystemFont = true;
+        lbl.fontFamily = 'Arial';
+        lbl.isBold = true;
+        lbl.fontSize = 42;
+        lbl.lineHeight = 50;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        lbl.color = new Color(255, 255, 255, 255);
+        lbl.enableOutline = true;
+        lbl.outlineColor = new Color(18, 22, 30, 245);
+        lbl.outlineWidth = 5;
+        lbl.string = 'K.O.';
+        const op = stamp.addComponent(UIOpacity);
+        stamp.setScale(0.55, 0.55, 1);
+        tween(stamp)
+            .to(0.08, { scale: new Vec3(1.12, 1.12, 1) }, { easing: 'quadOut' })
+            .to(0.08, { scale: new Vec3(1, 1, 1) })
+            .to(0.45, { position: new Vec3(at.x, at.y + 62, at.z) }, { easing: 'sineOut' })
+            .start();
+        tween(op)
+            .delay(0.38)
+            .to(0.24, { opacity: 0 })
+            .call(() => JuiceKit._kill(stamp))
+            .start();
+    }
+
     // ------------------------------------------------------------ captions
     /**
      * Mute-safe comic caption ("BONK!") that pops, wobbles, rises and fades.
@@ -187,6 +483,24 @@ export class JuiceKit {
      * Release hygiene: hide the FPS/draw-call profiler and destroy debug-only
      * nodes. No-op in DEBUG builds so you keep your tools while developing.
      */
+    private static _consoleQuieted = false;
+
+    /**
+     * Release builds: silence console.log / console.debug / console.info (the code
+     * has ~90 dev logs, several per frame-ish event; on Android they go to logcat
+     * and cost real time). warn / error stay on for crash reports.
+     */
+    public static quietConsole(): void {
+        if (DEBUG || JuiceKit._consoleQuieted) return;
+        JuiceKit._consoleQuieted = true;
+        try {
+            const noop = (): void => { /* stripped in release */ };
+            console.log = noop;
+            console.debug = noop;
+            console.info = noop;
+        } catch { /* read-only console on some runtimes */ }
+    }
+
     public static stripDebugOverlays(root: Node | null, names = ['DebugPanel', 'UIDebugPanel', 'TestPanel']): void {
         if (DEBUG) return;
         try { profiler?.hideStats(); } catch { /* profiler absent in some builds */ }

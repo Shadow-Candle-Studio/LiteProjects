@@ -4,6 +4,8 @@ import {
     Component,
     director,
     ERigidBody2DType,
+    Game,
+    game,
     Graphics,
     Label,
     Node,
@@ -21,10 +23,13 @@ import type { GameLogic } from '../GameLogic';
 import { HudSafeArea } from '../UI/HudSafeArea';
 import { JuiceKit } from '../UI/JuiceKit';
 import { UITweens } from '../UI/UITweens';
+import { Haptics } from '../UI/Haptics';
+import { DvdBackdrop } from '../UI/DvdBackdrop';
 import { SoundManager } from '../SoundManager';
+import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
+import { MemeChainLink } from '../Meme/MemeChainLink';
 import { LadderContent } from './LadderContent';
-import { CoinFlowLight } from './CoinFlowLight';
-import { dealFaces, legalTargets, MatchFace } from './LadderContentSchema';
+import { dealFaces, facesMatch, legalTargets, MatchFace } from './LadderContentSchema';
 import type { LadderTier } from './LadderContentSchema';
 
 const { ccclass, property } = _decorator;
@@ -46,31 +51,12 @@ const FOUL_RED = new Color(255, 96, 96, 255);
 const PASS_CYAN = new Color(120, 230, 255, 255);
 const WILD_PINK = new Color(255, 130, 230, 255);
 const TIER_TEXT = new Color(200, 210, 235, 235);
+const DEMO_SEEN_KEY = 'coinduel_ladder_demo_seen';
 
 /** Applies a meme face (memes.json key or codex id) to a coin. Injected by GameScene. */
 export type LadderSkinApplier = (coin: Node, memeKey: string) => void;
 
 interface Obstacle { x: number; y: number; r: number }
-
-/** AI「模拟人类拖拽瞄准」的进行中状态：瞄准线从随机角度扫向真实发射角。 */
-interface AiAimState {
-    /** 出手/换回合时作废（= _turnToken 快照）。 */
-    token: number;
-    shooter: Node;
-    /** 真正要发射的角度。 */
-    angle: number;
-    /** 起始随机角度。 */
-    start: number;
-    /** 发射速度（像素/秒）。 */
-    speed: number;
-    /** 已扫掠秒数。 */
-    t: number;
-    /** 扫掠总时长（秒）。 */
-    dur: number;
-    /** 手抖噪声的两个随机相位。 */
-    p1: number;
-    p2: number;
-}
 
 /**
  * 天梯「配对模式」控制器（玩家 vs AI，共享一枚发射硬币，每发轮换）。
@@ -88,13 +74,6 @@ interface AiAimState {
  */
 @ccclass('LadderManager')
 export class LadderManager extends Component {
-    /** AI 瞄准：从随机角度扫到真实发射角的时长（秒）。 */
-    private static readonly AI_AIM_SWEEP = 0.75;
-    /** AI 瞄准起始角度相对真实角度的最大随机偏差（弧度）。 */
-    private static readonly AI_AIM_SWING = 1.0;
-    /** AI 瞄准时的手抖噪声幅度（弧度），越小越稳。 */
-    private static readonly AI_AIM_NOISE = 0.045;
-
     @property({ tooltip: '每回合限时（秒）' })
     public turnSeconds: number = 10;
 
@@ -116,10 +95,6 @@ export class LadderManager extends Component {
 
     /** Every coin on the table, shooter included. */
     private _coins: Node[] = [];
-    /** 当前挂着流光效果的硬币（= 可发射硬币）。 */
-    private _flowCoin: Node | null = null;
-    /** AI 瞄准动画进行中（null = 没在瞄准）。 */
-    private _aiAim: AiAimState | null = null;
     private _faces = new Map<Node, MatchFace>();
     private _shooter: Node | null = null;
     /** Legal targets for the current turn (computed at turn start). */
@@ -139,9 +114,17 @@ export class LadderManager extends Component {
     private _timeLeft = 0;
     private _turnToken = 0;
     private _started = false;
+    /** 退出确认弹窗打开时暂停计时与 AI。 */
     private _paused = false;
+    /** App 切到后台时自动暂停计时与 AI（独立于弹窗暂停）。 */
+    private _bgPaused = false;
     private _result: LadderResult | null = null;
     private _hintShown = false;
+    private _finishing = false;
+    /** Side that made the previous legal shot (used to award Trap bonus if opponent fouls next). */
+    private _lastLegalSide: LadderSide | null = null;
+    /** Last side to legally score a coin in this match (wins if the final coin cannot match). */
+    private _lastScorerSide: LadderSide | null = null;
 
     private _tierIndex = 0;
     private _tierName = '';
@@ -151,8 +134,19 @@ export class LadderManager extends Component {
     private _scoreLabel: Label | null = null;
     private _statusLabel: Label | null = null;
     private _tierLabel: Label | null = null;
+    private _progressGfx: Graphics | null = null;
+    private _progressLbl: Label | null = null;
+    private _progressShown: number = 0;
+    private _totalTargets: number = 6;
+    private _selfMarker: Node | null = null;
+    private _selfMarkerBg: Graphics | null = null;
+    private _selfMarkerLbl: Label | null = null;
+    private _selfBobTime: number = 0;
     private _passBtn: Node | null = null;
     private _passLabel: Label | null = null;
+    private _demoBtn: Node | null = null;
+    /** 0 = real match; 1..3 = watchable example rounds before play. */
+    private _demoStep = 0;
     private _lastScoreText = '';
     private _lastStatusText = '';
     private _lastLowTime = false;
@@ -193,83 +187,251 @@ export class LadderManager extends Component {
         if (!this._tier) this.applyTier(LadderContent.tierFor(0), 0, 0, LadderContent.data.memePool);
         this._started = true;
         this._gl = gl;
+        game.on(Game.EVENT_HIDE, this._onAppHide, this);
+        game.on(Game.EVENT_SHOW, this._onAppShow, this);
         this._buildHud();
-        this._spawnObstacles();
-        this._spawnBoard();
         return true;
     }
 
     public startGame(): void {
         if (!this._gl || this._result) return;
+        // First time in Ladder: show 2 quick watchable example rounds (skippable anytime).
+        if (!this._hasSeenDemo()) {
+            this._startDemo(1);
+            return;
+        }
+        this._startRealMatch();
+    }
+
+    private _startRealMatch(): void {
+        if (!this._gl || this._result) return;
+        this._demoStep = 0;
+        this._turnToken++;
+        this.unscheduleAllCallbacks();
+        this._clearBoard();
+        this._playerScore = 0;
+        this._aiScore = 0;
+        this._playerMult = 1;
+        this._aiMult = 1;
+        this._shots = 0;
+        this._passesLeft = this._tier?.passes ?? 2;
+        this._hintShown = false;
+        this._finishing = false;
+        MemeChainLink.setVisible(true);
+        this._spawnObstacles();
+        this._spawnBoard();
         // _state starts as 'ended' (nothing to update before setup); _beginTurn ignores ended matches.
         this._state = 'resolving';
         this._beginTurn('player');
     }
 
+    /** Replay the 2 example rounds (from the "?" HUD button). */
+    public watchExampleRounds(): void {
+        if (this._state === 'ended' || this._finishing || this._paused || !this._gl || this._demoStep > 0 || MemeChainLink.instance?.isCascading) return;
+        this._shooter?.getComponent(CoinController)?.cancelDrag();
+        this._startDemo(1);
+    }
+
+    /** Skip the example rounds and jump straight into the real match. */
+    public skipDemo(): void {
+        if (this._demoStep === 0) return;
+        this._markDemoSeen();
+        UITweens.sfx('clink', 1.15);
+        this._startRealMatch();
+    }
+
     public setHudVisible(visible: boolean): void {
         if (this._hudRoot?.isValid) this._hudRoot.active = visible;
         if (this._passBtn?.isValid) this._passBtn.active = visible;
+        if (this._demoBtn?.isValid) this._demoBtn.active = visible;
     }
 
     public setPaused(paused: boolean): void {
         this._paused = paused;
     }
 
+    private _onAppHide(): void {
+        this._bgPaused = true;
+        this._shooter?.getComponent(CoinController)?.cancelDrag();
+    }
+
+    private _onAppShow(): void {
+        this._bgPaused = false;
+    }
+
     // ── GameLogic ladder runtime ─────────────────────────────────────────
 
     public canPlayerLaunch(coin: Node): boolean {
-        return coin === this._shooter && this._state === 'player';
+        return this._demoStep === 0 && coin === this._shooter && this._state === 'player';
     }
 
     public onShotLaunched(_coin: Node): void {
         if (this._state !== 'player' && this._state !== 'ai') return;
         this._state = 'resolving';
         this._showLegal(false);
-        // 已出手，飞行途中熄灭流光（结算后由 _beginTurn 重新点亮）。
-        this._setFlowOn(null);
         this._refreshHud();
     }
 
     /** Chain contacts are not used by the match rule (only the shooter's direct hits count). */
     public onCoinContact(_a: Node, _b: Node): void { /* intentionally empty */ }
 
+    /** True when hitting `hitCoin` legally clears the very last target and wins the match. */
+    public isLastCoinFinisher(hitCoin: Node): boolean {
+        if (this._liveCoins().length !== 2 || !this._legal.has(hitCoin)) return false;
+        const sf = this._shooter ? this._faces.get(this._shooter) : null;
+        const hf = this._faces.get(hitCoin);
+        return !!sf && !!hf && facesMatch(sf, hf);
+    }
+
     public onShotSettled(): void {
         if (this._state === 'ended' || !this._gl) return;
+        if (this._demoStep > 0) {
+            this._onDemoShotSettled();
+            return;
+        }
         const side = this._currentSide;
         const shooter = this._shooter;
         const mult = side === 'player' ? this._playerMult : this._aiMult;
         const fxAt = shooter?.isValid ? shooter.position.clone() : new Vec3();
 
         const direct = this._gl.ladderHitCoins.filter((c) => this._isLive(c) && c !== shooter && this._faces.has(c));
+        const allTouched = this._gl.ladderTouchedCoins.filter((c) => this._isLive(c) && c !== shooter && this._faces.has(c));
 
         if (direct.length === 0) {
             this._resetMult(side);
+            this._lastLegalSide = null;
             this._fxCaption(fxAt, LadderContent.t('ladder_miss'), new Color(220, 220, 230, 255), 26);
-        } else if (direct.some((c) => !this._legal.has(c))) {
+        } else if (allTouched.length >= 2 || allTouched.some((c) => !this._legal.has(c))) {
+            // Core CoinDuel rule: hitting 2+ coins (direct or chain) OR touching a non-matching coin is a foul.
             this._resetMult(side);
             SoundManager.instance?.playSecondaryCollision(0.8);
             this._fxCaption(fxAt, LadderContent.t('ladder_foul'), FOUL_RED, 30);
             if (this._scoreLabel) UITweens.shakeX(this._scoreLabel.node, 8, 0.3);
+            if (side === 'player') Haptics.foul();
+
+            // Final-coin mismatch rule: if only the last coin remains and it doesn't match color or meme,
+            // the side that landed the previous round's coin wins.
+            if (this._liveCoins().length === 2 && direct.length === 1) {
+                const sf = shooter ? this._faces.get(shooter) : null;
+                const df = this._faces.get(direct[0]);
+                if (sf && df && !facesMatch(sf, df)) {
+                    const winner = this._lastScorerSide ?? (side === 'player' ? 'ai' : 'player');
+                    this._fxCaption(direct[0].position.clone(), 'NO MATCH · LAST HIT WINS', SCORE_GOLD, 30);
+                    this._refreshHud();
+                    this._finishing = true;
+                    this._state = 'resolving';
+                    this._refreshPassButton();
+                    this.scheduleOnce(() => this._finish(winner === 'player' ? 'win' : 'lose'), 0.65);
+                    return;
+                }
+            }
+
+            // Trap / Snooker bonus: forcing the opponent into a foul after your legal shot rewards +2 (+1 Pass for player).
+            if (this._lastLegalSide && this._lastLegalSide !== side) {
+                const trapper = this._lastLegalSide;
+                let refundedPass = false;
+                if (trapper === 'player') {
+                    this._playerScore += 2;
+                    if (this._tier && this._passesLeft < this._tier.passes) {
+                        this._passesLeft++;
+                        refundedPass = true;
+                        this._refreshPassButton();
+                    }
+                    Haptics.tap();
+                } else {
+                    this._aiScore += 2;
+                }
+                const trapLabel = refundedPass ? 'TRAP! +2 · +1 PASS' : 'TRAP! +2';
+                this._fxCaption(new Vec3(fxAt.x, fxAt.y + 42, 0), trapLabel, trapper === 'player' ? SCORE_GOLD : PASS_CYAN, 24);
+            }
+            this._lastLegalSide = null;
         } else {
             const first = direct[0];
-            if (side === 'player') { this._playerScore += mult; this._playerMult = mult + 1; }
-            else { this._aiScore += mult; this._aiMult = mult + 1; }
+            const banks = this._gl.preHitWallBounces;
+            const bankMult = banks >= 2 ? 3 : banks === 1 ? 2 : 1;
+            const gained = mult * bankMult;
+            if (side === 'player') { this._playerScore += gained; this._playerMult = mult + 1; }
+            else { this._aiScore += gained; this._aiMult = mult + 1; }
             if (shooter) this._removeCoin(shooter);
             this._shooter = first;
+            this._lastLegalSide = side;
+            this._lastScorerSide = side;
 
-            SoundManager.instance?.playCollisionCoin(JuiceKit.comboPitch(mult));
-            this._fxCaption(fxAt, `+${mult}`, side === 'player' ? SCORE_GOLD : PASS_CYAN, 26 + Math.min(14, mult * 3));
-            UITweens.burst(this._gl.coinGroup, mult >= 3 ? 'burst' : 'spark', first.position.clone(), 0.8 + Math.min(0.6, mult * 0.1));
+            let refundedPass = false;
+            if (banks >= 1 && side === 'player' && this._tier && this._passesLeft < this._tier.passes) {
+                this._passesLeft++;
+                refundedPass = true;
+                this._refreshPassButton();
+            }
+
+            SoundManager.instance?.playCollisionCoin(JuiceKit.comboPitch(mult + (banks > 0 ? 1 : 0)));
+            this._fxCaption(fxAt, `+${gained}`, side === 'player' ? SCORE_GOLD : PASS_CYAN, 26 + Math.min(14, mult * 3));
+            if (banks >= 1) {
+                const bankTag = banks >= 2 ? '2-RAIL BANK! ×3' : '1-RAIL BANK! ×2';
+                const tag = refundedPass ? `${bankTag} · +1 PASS` : bankTag;
+                this._fxCaption(new Vec3(first.position.x, first.position.y + 46, 0), tag, SCORE_GOLD, 25);
+            }
+            UITweens.burst(this._gl.coinGroup, mult >= 3 || banks >= 1 ? 'burst' : 'spark', first.position.clone(), 0.8 + Math.min(0.6, mult * 0.1));
             if (this._scoreLabel) UITweens.punch(this._scoreLabel.node, 1.1 + Math.min(0.15, mult * 0.03));
+            if (side === 'player') Haptics.combo(mult + (banks > 0 ? 1 : 0));
 
-            // Hit the last coin → that side wins outright.
-            if (this._liveCoins().filter((c) => c !== first).length === 0) {
-                this._fxCaption(first.position.clone(), LadderContent.t('ladder_last_coin'), SCORE_GOLD, 40);
+            // Resolve Meme Chain-Link ("消消乐"连线消除) before checking victory / next turn.
+            const finishLegalHit = () => {
+                if (this._state === 'ended' || this._finishing || !this._gl?.isValid) return;
+                // Hit the last coin → that side wins outright.
+                const remaining = this._liveCoins().filter((c) => c !== first);
+                if (remaining.length === 0) {
+                    this._fxCaption(first.position.clone(), LadderContent.t('ladder_last_coin'), SCORE_GOLD, 40);
+                    this._gl.hitEffectManager?.shakeCamera(0.4, new Vec2(0, 1), 24);
+                    this._refreshHud();
+                    this._finishing = true;
+                    this._state = 'resolving';
+                    this._refreshPassButton();
+                    this.scheduleOnce(() => this._finish(side === 'player' ? 'win' : 'lose'), 0.6);
+                    return;
+                }
+
+                // Final-coin checkmate: if only 1 target coin remains and it shares neither color nor meme
+                // with the new shooter, the last round's hitter (this side) wins immediately.
+                if (remaining.length === 1) {
+                    const ff = this._faces.get(first);
+                    const rf = this._faces.get(remaining[0]);
+                    if (ff && rf && !facesMatch(ff, rf)) {
+                        this._fxCaption(remaining[0].position.clone(), 'NO MATCH · LAST HIT WINS', SCORE_GOLD, 32);
+                        this._gl.hitEffectManager?.shakeCamera(0.35, new Vec2(0, 1), 20);
+                        this._refreshHud();
+                        this._finishing = true;
+                        this._state = 'resolving';
+                        this._refreshPassButton();
+                        this.scheduleOnce(() => this._finish(side === 'player' ? 'win' : 'lose'), 0.75);
+                        return;
+                    }
+                }
+
+                this._shots++;
                 this._refreshHud();
+                this._afterTurn(side);
+            };
+
+            const chain = MemeChainLink.instance;
+            if (chain && first?.isValid && first.active && this._demoStep === 0) {
                 this._state = 'resolving';
-                this.scheduleOnce(() => this._finish(side === 'player' ? 'win' : 'lose'), 0.6);
+                chain.resolveFromAnchor(first, {
+                    onCoinEliminated: (popped, stepIndex) => {
+                        const bonus = stepIndex;
+                        if (side === 'player') this._playerScore += bonus;
+                        else this._aiScore += bonus;
+                        this._faces.delete(popped);
+                        const idx = this._coins.indexOf(popped);
+                        if (idx >= 0) this._coins.splice(idx, 1);
+                        this._refreshHud();
+                    },
+                    onComplete: () => finishLegalHit(),
+                });
                 return;
             }
+            finishLegalHit();
+            return;
         }
 
         this._shots++;
@@ -280,23 +442,26 @@ export class LadderManager extends Component {
     // ── turns ────────────────────────────────────────────────────────────
 
     update(deltaTime: number): void {
+        if (this._demoStep > 0) return;
         if (this._state !== 'player' && this._state !== 'ai') return;
-        if (!this._gl || this._paused) return;
+        if (!this._gl || this._paused || this._bgPaused) return;
 
-        // AI 瞄准动画：扫掠过程中 state 仍是 'ai'，回合倒计时照走（像真人也在限时内出手）。
-        if (this._state === 'ai' && this._stepAiAim(deltaTime)) return; // 已发射，state → resolving
-
-        this._timeLeft -= deltaTime;
+        // Clamp huge resume/lag frames so returning from background never instantly times out.
+        const dt = Math.min(deltaTime, 0.1);
+        this._timeLeft -= dt;
+        this._selfBobTime += dt;
+        this._updateSelfMarker();
+        this._updateProgressBar(dt);
         this._tickLowTime();
         this._refreshHud();
         if (this._timeLeft > 0) return;
 
         // Time up = a miss: shooter stays, multiplier resets, turn passes.
-        this._cancelAiAim(true); // 瞄准途中超时：收掉瞄准线
         const side = this._currentSide;
         if (side === 'player') {
             this._shooter?.getComponent(CoinController)?.cancelDrag();
             SoundManager.instance?.playSecondaryCollision(0.8);
+            Haptics.foul();
         }
         const at = this._shooter?.isValid ? this._shooter.position.clone() : new Vec3();
         this._fxCaption(at, LadderContent.t('ladder_time_up'), FOUL_RED, 28);
@@ -314,7 +479,9 @@ export class LadderManager extends Component {
         if (ctrl?.isDragging) return;
         this._passesLeft--;
         this._showLegal(false);
+        this._gl?.setOnlyCoinInteractive(null);
         UITweens.sfx('clink', 1.1);
+        Haptics.tap();
         const at = this._shooter?.isValid ? this._shooter.position.clone() : new Vec3();
         this._fxCaption(at, LadderContent.t('ladder_pass'), PASS_CYAN, 30);
         if (this._passBtn) UITweens.punch(this._passBtn, 1.1);
@@ -341,7 +508,6 @@ export class LadderManager extends Component {
 
     private _beginTurn(side: LadderSide): void {
         if (this._state === 'ended' || !this._gl) return;
-        this._cancelAiAim(true); // 新回合：清掉上一回合可能残留的 AI 瞄准线
         if (!this._isLive(this._shooter)) {
             // Should not happen (the table is closed), but never leave a turn without a shooter.
             this._shooter = this._liveCoins()[0] ?? null;
@@ -357,14 +523,25 @@ export class LadderManager extends Component {
         this._lastTickSecond = -1;
 
         this._computeLegal();
+        // Safety guard: if a turn ever starts with only 1 unmatchable last coin, the previous scorer wins.
+        const others = this._liveCoins().filter((c) => c !== this._shooter);
+        if (others.length === 1 && this._legal.size === 0) {
+            const winner = this._lastScorerSide ?? (side === 'player' ? 'ai' : 'player');
+            this._fxCaption(others[0].position.clone(), 'NO MATCH · LAST HIT WINS', SCORE_GOLD, 30);
+            this._finishing = true;
+            this._state = 'resolving';
+            this._refreshPassButton();
+            this.scheduleOnce(() => this._finish(winner === 'player' ? 'win' : 'lose'), 0.65);
+            return;
+        }
         gl.waitingPlayerOperation();
         gl.setOnlyCoinInteractive(this._shooter);
-        // 当前可发射硬币显示流光。
-        this._setFlowOn(this._shooter);
         if (side === 'player') this._showLegal(true);
         this._refreshHud();
         this._refreshPassButton();
         if (changed && this._statusLabel) UITweens.punch(this._statusLabel.node, 1.12);
+        // "Your turn" nudge so a player looking away feels it.
+        if (changed && side === 'player') Haptics.tap();
 
         if (this._wild) {
             this._fxCaption(this._shooter!.position.clone(), LadderContent.t('ladder_wild'), WILD_PINK, 32);
@@ -386,6 +563,7 @@ export class LadderManager extends Component {
         if (sec > 3 || sec <= 0 || sec === this._lastTickSecond) return;
         this._lastTickSecond = sec;
         UITweens.sfx('tick', 1 + (3 - sec) * 0.12);
+        Haptics.tap();
         if (this._statusLabel) UITweens.punch(this._statusLabel.node, 1.08, 0.12);
     }
 
@@ -396,6 +574,12 @@ export class LadderManager extends Component {
         const others = this._liveCoins().filter((c) => c !== shooter);
         if (!face) { others.forEach((c) => this._legal.add(c)); this._wild = true; return; }
         const withFaces = others.map((n) => ({ n, ...this._faces.get(n)! }));
+        // Never allow WILD escape on the final remaining coin: it must match color or meme.
+        if (withFaces.length === 1) {
+            this._wild = false;
+            if (facesMatch(face, withFaces[0])) this._legal.add(withFaces[0].n);
+            return;
+        }
         const { targets, wild } = legalTargets(face, withFaces);
         for (const t of targets) this._legal.add(t.n);
         this._wild = wild;
@@ -410,7 +594,7 @@ export class LadderManager extends Component {
     }
 
     private _aiShoot(): void {
-        if (this._paused) {
+        if (this._paused || this._bgPaused) {
             const token = this._turnToken;
             this.scheduleOnce(() => {
                 if (token === this._turnToken && this._state === 'ai') this._aiShoot();
@@ -445,121 +629,22 @@ export class LadderManager extends Component {
         const accuracy = Math.min(1, Math.max(0, this.aiAccuracy));
         angle += (Math.random() * 2 - 1) * (1 - accuracy) * 0.55;
         const dist = Math.hypot(target.position.x - origin.x, target.position.y - origin.y);
-        const speed = Math.min(900, Math.max(500, dist * 4)) * Math.max(0.2, this.aiShotPower);
+        const speed = Math.min(1350, Math.max(720, dist * 5.4)) * Math.max(0.2, this.aiShotPower);
 
-        // 不直接出手：先模拟人类拖拽瞄准（显示瞄准线/碰撞点，扫到真实角度再发射）。
-        this._startAiAim(angle, speed);
-    }
-
-    /** 开始「模拟人类瞄准」：瞄准线从一个随机角度扫到真实发射角。 */
-    private _startAiAim(angle: number, speed: number): void {
-        const shooter = this._shooter;
-        if (!this._gl || !shooter || !shooter.isValid) { this._fireAiShot(angle, speed); return; }
-
-        const swing = LadderManager.AI_AIM_SWING * (0.45 + Math.random() * 0.55);
-        const start = angle + (Math.random() < 0.5 ? -1 : 1) * swing;
-        this._aiAim = {
-            token: this._turnToken,
-            shooter,
-            angle,
-            start,
-            speed,
-            t: 0,
-            dur: Math.max(0.35, LadderManager.AI_AIM_SWEEP * (0.8 + Math.random() * 0.4)),
-            p1: Math.random() * Math.PI * 2,
-            p2: Math.random() * Math.PI * 2,
-        };
-        // 第一帧就画出瞄准线，避免先空一拍。
-        this._drawAiAim(shooter, start, speed);
-    }
-
-    /** 推进瞄准动画：缓动扫向真实角度 + 低频手抖噪声，到位后发射。返回是否已发射。 */
-    private _stepAiAim(dt: number): boolean {
-        const a = this._aiAim;
-        if (!a) return false;
-        if (a.token !== this._turnToken || this._state !== 'ai' || !a.shooter.isValid || !this._isLive(a.shooter)) {
-            this._cancelAiAim(true);
-            return false;
-        }
-
-        a.t += dt;
-        const p = Math.min(1, a.t / a.dur);
-        // ease-out：先大幅甩过去，再慢慢对准，像人在微调。
-        const ease = 1 - Math.pow(1 - p, 2.4);
-        const base = a.start + (a.angle - a.start) * ease;
-        // 手抖：两条不同频率的低频正弦叠加（不是逐帧随机，避免高频闪烁），
-        // 幅度随接近而衰减，但发射瞬间仍留一点，出手角 = 屏幕上看到的角度。
-        const wob = Math.sin(a.t * 11 + a.p1) * 0.6 + Math.sin(a.t * 17.3 + a.p2) * 0.4;
-        const ang = base + wob * LadderManager.AI_AIM_NOISE * (1 - 0.85 * p);
-
-        this._drawAiAim(a.shooter, ang, a.speed);
-        if (p < 1) return false;
-        this._fireAiShot(ang, a.speed);
-        return true;
-    }
-
-    /** 用玩家同一套画法（drawAimLine）画出 AI 当前的瞄准线与碰撞点预览。 */
-    private _drawAiAim(shooter: Node, angle: number, speed: number): void {
-        const gl = this._gl;
-        if (!gl) return;
-        // drawAimLine 的 dir 长度 = 拖拽距离；玩家速度 = 拖拽距离 × velocityFactor，故反推回去，
-        // 这样瞄准线长度、力量反馈配色、碰撞点预览都与实际发射一致。
-        const len = speed / Math.max(0.01, gl.velocityFactor);
-        gl.drawAimLine(
-            shooter.position.x,
-            shooter.position.y,
-            Math.cos(angle) * len,
-            Math.sin(angle) * len,
-            shooter,
-        );
-    }
-
-    /** 收掉瞄准动画并（可选）清掉瞄准线。 */
-    private _cancelAiAim(clearLine: boolean): void {
-        if (!this._aiAim && !clearLine) return;
-        this._aiAim = null;
-        if (clearLine) this._gl?.clearAimLine();
-    }
-
-    /** 按屏幕上最后画出的角度真正发射。 */
-    private _fireAiShot(angle: number, speed: number): void {
-        const gl = this._gl;
-        const shooter = this._shooter;
-        this._aiAim = null;
-        if (!gl || !shooter || !shooter.isValid) return;
-        gl.clearAimLine();
-        // 不预置 resolving：交给 onShotLaunched（熄灭流光、刷新 HUD）。
+        // Leave _state as 'ai' so onShotLaunched() runs and refreshes the HUD; fallback ensures resolving.
         gl.launchCoin(shooter, new Vec2(Math.cos(angle) * speed, Math.sin(angle) * speed));
+        this._state = 'resolving';
     }
 
     private _finish(result: LadderResult): void {
         if (this._state === 'ended') return;
-        this._cancelAiAim(true);
         this._state = 'ended';
         this._result = result;
         this._turnToken++;
         this._showLegal(false);
-        this._setFlowOn(null);
+        this._hideSelfMarker();
         this.setHudVisible(false);
         this._gl?.endLadderRound(result === 'win');
-    }
-
-    /**
-     * 把「流光」效果挂到当前可发射的硬币上（传 null 表示全部熄灭）。
-     * 只在回合进行中点亮，出手飞行途中熄灭。
-     */
-    private _setFlowOn(coin: Node | null): void {
-        const prev = this._flowCoin;
-        this._flowCoin = null;
-        if (prev && prev.isValid && prev !== coin) {
-            const f = prev.getComponent(CoinFlowLight);
-            if (f) f.enabled = false;
-        }
-        if (!coin || !coin.isValid) return;
-        let f = coin.getComponent(CoinFlowLight);
-        if (!f) f = coin.addComponent(CoinFlowLight);
-        f.enabled = true;
-        this._flowCoin = coin;
     }
 
     // ── helpers ──────────────────────────────────────────────────────────
@@ -585,6 +670,162 @@ export class LadderManager extends Component {
         let t = ((px - a.x) * vx + (py - a.y) * vy) / len2;
         t = Math.max(0, Math.min(1, t));
         return Math.hypot(px - (a.x + t * vx), py - (a.y + t * vy));
+    }
+
+    // ── watchable example rounds ─────────────────────────────────────────
+
+    private _hasSeenDemo(): boolean {
+        try {
+            return typeof localStorage !== 'undefined' && localStorage.getItem(DEMO_SEEN_KEY) === '1';
+        } catch {
+            return false;
+        }
+    }
+
+    private _markDemoSeen(): void {
+        try {
+            if (typeof localStorage !== 'undefined') localStorage.setItem(DEMO_SEEN_KEY, '1');
+        } catch { /* ignore */ }
+    }
+
+    private _clearBoard(): void {
+        const gl = this._gl;
+        if (!gl) return;
+        MemeChainLink.instance?.cancelCascade();
+        gl.hitEffectManager?.cancelHitStop();
+        JuiceKit.clearFx();
+        for (const c of this._coins) {
+            if (c?.isValid) {
+                Tween.stopAllByTarget(c);
+                c.removeFromParent();
+                c.destroy();
+            }
+        }
+        this._coins.length = 0;
+        this._faces.clear();
+        this._legal.clear();
+        this._obstacles.length = 0;
+        this._lastLegalSide = null;
+        this._lastScorerSide = null;
+        this._shooter = null;
+        gl.clearProps();
+    }
+
+    private _spawnDemoCoin(x: number, y: number, color: number, meme: string): Node {
+        const gl = this._gl!;
+        const r = gl.coinRadius;
+        const coin = gl.spawnCoinAt(gl.coinPrefab!, x, y, r);
+        this._coins.push(coin);
+        this._faces.set(coin, { color, meme });
+        this._addColorRing(coin, color % RING_COLORS.length);
+        this.skinApplier?.(coin, meme);
+        const rb = coin.getComponent(RigidBody2D);
+        if (rb) rb.linearDamping = gl.coinDamping;
+        return coin;
+    }
+
+    private _startDemo(step: 1 | 2 | 3): void {
+        const gl = this._gl;
+        if (!gl?.coinPrefab) return;
+        this._demoStep = step;
+        this._state = 'resolving';
+        DvdBackdrop.setActive(false);
+        MemeChainLink.setVisible(false);
+        this._hideSelfMarker();
+        const token = ++this._turnToken;
+        this.unscheduleAllCallbacks();
+        this._clearBoard();
+
+        const m0 = this._memes[0] ?? '1';
+        const m1 = this._memes[1] ?? m0;
+        let aimX = 0;
+        let aimY = 0;
+
+        if (step === 1) {
+            // Example 1/3: hit a coin sharing your COLOR (or MEME); ignore the non-matching coin.
+            this._shooter = this._spawnDemoCoin(-190, -110, 0, m0);
+            const t = this._spawnDemoCoin(10, 20, 0, m1);      // same color -> legal
+            this._spawnDemoCoin(210, -40, 1, m1);              // different color & meme -> illegal
+            aimX = t.position.x;
+            aimY = t.position.y;
+        } else if (step === 2) {
+            // Example 2/3: hitting 2+ coins in one shot is a FOUL!
+            // Two matching coins sit 70px apart (> 64px diameter, no overlap); shooting the seam hits both.
+            this._shooter = this._spawnDemoCoin(-190, 0, 0, m0);
+            this._spawnDemoCoin(60, 35, 0, m1);
+            this._spawnDemoCoin(60, -35, 0, m0);
+            aimX = 60;
+            aimY = 0;
+        } else {
+            // Example 3/3: last coin on the board (with a wall obstacle) -> K.O. finisher!
+            if (gl.blockerPrefab) {
+                const wallR = 38;
+                gl.spawnBlockerAt(30, -115, wallR);
+                this._obstacles.push({ x: 30, y: -115, r: wallR });
+            }
+            this._shooter = this._spawnDemoCoin(-190, -70, 1, m0);
+            const t = this._spawnDemoCoin(150, 70, 1, m1);
+            aimX = t.position.x;
+            aimY = t.position.y;
+        }
+
+        this._computeLegal();
+        gl.waitingPlayerOperation();
+        gl.setOnlyCoinInteractive(null);
+        this._showLegal(true);
+        this._refreshHud();
+        this._refreshPassButton();
+
+        // Pause briefly so the player can read the board, then fire the clean example shot.
+        this.scheduleOnce(() => {
+            if (token !== this._turnToken || this._demoStep !== step || !this._isLive(this._shooter)) return;
+            const dx = aimX - this._shooter.position.x;
+            const dy = aimY - this._shooter.position.y;
+            const len = Math.max(1, Math.hypot(dx, dy));
+            const speed = step === 3 ? 1080 : 920;
+            this._showLegal(false);
+            gl.launchCoin(this._shooter, new Vec2((dx / len) * speed, (dy / len) * speed));
+        }, 1.05);
+    }
+
+    private _onDemoShotSettled(): void {
+        const gl = this._gl;
+        if (!gl) return;
+        const step = this._demoStep;
+        const token = ++this._turnToken;
+        const shooter = this._shooter;
+        const direct = gl.ladderHitCoins.filter((c) => this._isLive(c) && c !== shooter && this._faces.has(c));
+        const first = direct[0] ?? null;
+
+        if (step === 2) {
+            // Foul demo: 2+ coins hit -> shooter stays, show FOUL!
+            const at = shooter?.isValid ? shooter.position.clone() : new Vec3();
+            SoundManager.instance?.playSecondaryCollision(0.8);
+            this._fxCaption(at, LadderContent.t('ladder_foul'), FOUL_RED, 34);
+            if (this._scoreLabel) UITweens.shakeX(this._scoreLabel.node, 8, 0.3);
+        } else if (first && shooter) {
+            this._removeCoin(shooter);
+            this._shooter = first;
+            SoundManager.instance?.playCollisionCoin(step === 3 ? 1.35 : 1.15);
+            this._fxCaption(
+                first.position.clone(),
+                step === 3 ? LadderContent.t('ladder_last_coin') : '+1',
+                SCORE_GOLD,
+                step === 3 ? 36 : 30,
+            );
+        }
+
+        this.scheduleOnce(() => {
+            if (token !== this._turnToken || this._demoStep !== step) return;
+            if (step === 1) {
+                this._startDemo(2);
+            } else if (step === 2) {
+                this._startDemo(3);
+            } else {
+                this._markDemoSeen();
+                this._startRealMatch();
+            }
+        }, step === 3 ? 1.3 : 1.15);
     }
 
     // ── table ────────────────────────────────────────────────────────────
@@ -621,7 +862,7 @@ export class LadderManager extends Component {
         // Mud is stored with a negative radius ("not solid"); spacing uses its real size.
         const placed = () => [...reserved, ...this._obstacles.map((o) => ({ x: o.x, y: o.y, r: Math.abs(o.r) }))];
 
-        const wallR = Math.round(r * 1.15);
+        const wallR = 38;
         for (let i = 0; i < tier.walls && gl.blockerPrefab; i++) {
             const p = this._freeSpot(placed(), wallR + r * 2.4, maxX * 0.9, maxY * 0.85);
             if (!p) break;
@@ -629,7 +870,7 @@ export class LadderManager extends Component {
             this._obstacles.push({ x: p.x, y: p.y, r: wallR });
         }
 
-        const mudR = Math.round(r * 2.1);
+        const mudR = 68;
         for (let i = 0; i < tier.mud && gl.mudPrefab; i++) {
             const p = this._freeSpot(placed(), mudR + r, maxX, maxY);
             if (!p) break;
@@ -655,33 +896,53 @@ export class LadderManager extends Component {
             if (i === 0) {
                 pos = new Vec3(0, shooterY, 0);
             } else {
-                pos = this._freeSpot(taken, r * 2 + 12, maxX, maxY)
-                    ?? new Vec3(((i % 6) - 2.5) * (r * 2 + 12), (Math.floor(i / 6) - 1) * (r * 2 + 12), 0);
+                pos = this._freeSpot(taken, r * 3.8 + 24, maxX, maxY)
+                    ?? this._freeSpot(taken, r * 2.8 + 16, maxX, maxY)
+                    ?? new Vec3(((i % 6) - 2.5) * (r * 3.2 + 24), (Math.floor(i / 6) - 1) * (r * 3.2 + 24), 0);
                 taken.push({ x: pos.x, y: pos.y, r: r });
             }
             const coin = gl.spawnCoinAt(prefab, pos.x, pos.y, r);
             const face = faces[i];
             this._coins.push(coin);
             this._faces.set(coin, face);
-            this._addColorRing(coin, RING_COLORS[face.color % RING_COLORS.length]);
+            this._addColorRing(coin, face.color % RING_COLORS.length);
             this.skinApplier?.(coin, face.meme);
+            MemeChainLink.tagCoin(coin, face.meme, face.color % RING_COLORS.length);
             const rb = coin.getComponent(RigidBody2D);
             if (rb) rb.linearDamping = gl.coinDamping;
         }
         this._shooter = this._coins[0] ?? null;
+        this._totalTargets = Math.max(1, this._coins.length - 1);
+        this._progressShown = 0;
+        DvdBackdrop.setActive(true);
     }
 
-    private _addColorRing(coin: Node, color: Color): void {
+    /** Beveled enamel color ring: dark outer bezel + vibrant color band + top-left specular highlight. */
+    private _addColorRing(coin: Node, colorIdx: number): void {
+        const color = RING_COLORS[colorIdx % RING_COLORS.length];
+        (coin as unknown as { __dvdColorIndex?: number }).__dvdColorIndex = colorIdx % RING_COLORS.length;
         const ring = new Node('ColorRing');
         ring.layer = coin.layer;
         coin.addChild(ring);
         ring.setPosition(0, 0, 0);
         const r0 = this._gl?.coinRadius ?? 32;
-        ring.addComponent(UITransform).setContentSize(r0 * 2, r0 * 2);
+        ring.addComponent(UITransform).setContentSize(r0 * 2.2, r0 * 2.2);
         const g = ring.addComponent(Graphics);
+        const r = r0 * 0.94;
+        // Dark outer bezel for crisp separation against green felt
+        g.strokeColor = new Color(14, 18, 26, 225);
+        g.lineWidth = 9;
+        g.circle(0, 0, r);
+        g.stroke();
+        // Saturated team color enamel ring
         g.strokeColor = color;
-        g.lineWidth = 6;
-        g.circle(0, 0, r0 * 0.92);
+        g.lineWidth = 5.5;
+        g.circle(0, 0, r);
+        g.stroke();
+        // Subtle top-left specular arc
+        g.strokeColor = new Color(255, 255, 255, 130);
+        g.lineWidth = 2;
+        g.arc(0, 0, r + 1, Math.PI * 0.58, Math.PI * 1.05, false);
         g.stroke();
     }
 
@@ -731,27 +992,156 @@ export class LadderManager extends Component {
         root.layer = uiCanvas.layer;
         uiCanvas.addChild(root);
         root.setSiblingIndex(below);
-        root.addComponent(UITransform).setContentSize(560, 110);
+        const hudW = 440;
+        const hudH = 98;
+        root.addComponent(UITransform).setContentSize(hudW, hudH);
         const widget = root.addComponent(Widget);
         widget.isAlignTop = true;
         widget.isAbsoluteTop = true;
-        widget.top = 12 + HudSafeArea.insets().top;
+        widget.top = 10 + HudSafeArea.insets().top;
         widget.isAlignHorizontalCenter = true;
         widget.horizontalCenter = 0;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
+        // Kid-drawn sketchbook paper HUD card with wobbly double-pencil outline & gentle crooked tilt
+        root.angle = -1.1;
+        const bg = root.addComponent(Graphics);
+        SketchDraw.box(bg, -hudW / 2, -hudH / 2, hudW, hudH, SKETCH_YELLOW, 31, {
+            paperBase: true,
+            scribbleDensity: 13,
+            inkWidth: 2.8,
+            wobble: 2.8,
+        });
+
+        // Duolingo-style horizontal progress bar drawn in crayon
+        const barNode = new Node('DuoProgressBar');
+        barNode.layer = root.layer;
+        root.addChild(barNode);
+        barNode.setPosition(0, -30, 0);
+        barNode.angle = 0.6;
+        barNode.addComponent(UITransform).setContentSize(368, 22);
+        this._progressGfx = barNode.addComponent(Graphics);
+        this._progressLbl = this._makeLabel(barNode, 0, 0, 160, 13, SKETCH_INK);
+
         this._hudRoot = root;
-        this._tierLabel = this._makeLabel(root, 0, 38, 540, 16, TIER_TEXT);
-        this._scoreLabel = this._makeLabel(root, 0, 10, 540, 26, new Color(255, 236, 180, 255));
-        this._statusLabel = this._makeLabel(root, 0, -24, 540, 20, new Color(255, 255, 255, 235));
+        this._tierLabel = this._makeLabel(root, 0, 34, hudW - 24, 14, new Color(84, 72, 62, 235));
+        this._scoreLabel = this._makeLabel(root, 0, 12, hudW - 24, 22, SKETCH_INK);
+        this._statusLabel = this._makeLabel(root, 0, -10, hudW - 24, 15, new Color(58, 52, 46, 235));
 
         this._buildPassButton(uiCanvas, below);
+        this._buildDemoButton(uiCanvas, below);
         this._refreshHud();
+        this._updateProgressBar(1);
+    }
+
+    /** Duolingo-style chunky rounded progress bar showing how close the match is to the Final Coin. */
+    private _updateProgressBar(dt: number): void {
+        const g = this._progressGfx;
+        if (!g?.isValid) return;
+
+        const barW = 360;
+        const barH = 18;
+        const total = Math.max(1, this._totalTargets);
+        const remainingTargets = Math.max(0, this._liveCoins().length - 1);
+        const cleared = Math.max(0, total - remainingTargets);
+        const targetRatio = this._demoStep > 0 ? this._demoStep / 3 : Math.min(1, cleared / total);
+
+        this._progressShown += (targetRatio - this._progressShown) * Math.min(1, dt * 8);
+        const fillRatio = Math.max(0.06, Math.min(1, this._progressShown));
+        const isFinal = this._demoStep === 0 && remainingTargets <= 1;
+
+        g.clear();
+        // Hand-sketched paper track
+        SketchDraw.box(g, -barW / 2, -barH / 2, barW, barH, SKETCH_PAPER, 55, {
+            paperBase: true,
+            scribbleDensity: 18,
+            inkWidth: 2.0,
+            wobble: 1.6,
+        });
+
+        // Crayon-scribbled Duolingo green fill (turns sunny yellow on Final Coin!)
+        const fillW = Math.max(barH, Math.round(barW * fillRatio));
+        SketchDraw.box(g, -barW / 2 + 1, -barH / 2 + 1, fillW - 2, barH - 2, isFinal ? SKETCH_YELLOW : SKETCH_GREEN, 56, {
+            paperBase: false,
+            scribbleDensity: 6,
+            inkWidth: 1.8,
+            wobble: 1.4,
+        });
+
+        if (this._progressLbl?.isValid) {
+            this._progressLbl.string = this._demoStep > 0
+                ? `DEMO ${this._demoStep} / 3`
+                : isFinal
+                    ? 'FINAL COIN!'
+                    : `${cleared} / ${total}`;
+        }
+    }
+
+    /** Crisp bobbing "YOU ▼" / "AI ▼" indicator directly above the active shooter coin. */
+    private _updateSelfMarker(): void {
+        const gl = this._gl;
+        const shooter = this._shooter;
+        if (!gl?.coinGroup?.isValid || !this._isLive(shooter) || this._demoStep > 0 || this._state === 'ended') {
+            this._hideSelfMarker();
+            return;
+        }
+        const ctrl = shooter.getComponent(CoinController);
+        if (ctrl?.isDragging || this._state === 'resolving') {
+            this._hideSelfMarker();
+            return;
+        }
+
+        if (!this._selfMarker?.isValid) {
+            const m = new Node('LadderSelfMarker');
+            m.layer = gl.coinGroup.layer;
+            gl.coinGroup.addChild(m);
+            m.addComponent(UITransform).setContentSize(88, 30);
+            this._selfMarkerBg = m.addComponent(Graphics);
+            this._selfMarkerLbl = this._makeLabel(m, 0, 2, 80, 15, Color.WHITE);
+            this._selfMarker = m;
+        }
+
+        const isYou = this._state === 'player';
+        const r = gl.coinRadius;
+        const bob = Math.sin(this._selfBobTime * 7) * 5;
+        this._selfMarker.active = true;
+        this._selfMarker.setSiblingIndex(gl.coinGroup.children.length - 1);
+        this._selfMarker.setPosition(shooter.position.x, shooter.position.y + r + 26 + bob, 0);
+
+        if (this._selfMarkerBg?.isValid) {
+            const g = this._selfMarkerBg;
+            const w = isYou ? 78 : 58;
+            const h = 26;
+            g.clear();
+            this._selfMarker.angle = isYou ? 2.5 : -2.5;
+            SketchDraw.box(g, -w / 2, -h / 2 + 2, w, h, isYou ? SKETCH_GREEN : SKETCH_RED, isYou ? 71 : 72, {
+                paperBase: false,
+                scribbleDensity: 6,
+                inkWidth: 2.0,
+                wobble: 1.8,
+            });
+            // Hand-drawn downward pointer triangle
+            g.fillColor = isYou ? SKETCH_GREEN : SKETCH_RED;
+            g.moveTo(-6, -h / 2 + 2);
+            g.lineTo(6, -h / 2 + 2);
+            g.lineTo(0, -h / 2 - 8);
+            g.close();
+            g.fill();
+            g.strokeColor = SKETCH_INK;
+            g.lineWidth = 2;
+            g.stroke();
+        }
+        if (this._selfMarkerLbl?.isValid) {
+            this._selfMarkerLbl.string = isYou ? 'YOU' : 'AI';
+        }
+    }
+
+    private _hideSelfMarker(): void {
+        if (this._selfMarker?.isValid) this._selfMarker.active = false;
     }
 
     private _buildPassButton(uiCanvas: Node, siblingIndex: number): void {
-        if (!this._tier || this._tier.passes <= 0) return;
         const btn = new Node('Ladder_Pass');
         btn.layer = uiCanvas.layer;
         uiCanvas.addChild(btn);
@@ -769,23 +1159,73 @@ export class LadderManager extends Component {
         widget.updateAlignment();
         btn.addComponent(UIOpacity);
 
+        btn.angle = 1.6;
         const g = btn.addComponent(Graphics);
-        g.fillColor = new Color(40, 140, 170, 235);
-        g.roundRect(-w / 2, -h / 2, w, h, 18);
-        g.fill();
-        g.strokeColor = new Color(255, 255, 255, 200);
-        g.lineWidth = 3;
-        g.roundRect(-w / 2, -h / 2, w, h, 18);
-        g.stroke();
+        SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_BLUE, 83, {
+            paperBase: false,
+            scribbleDensity: 8,
+            inkWidth: 2.8,
+            wobble: 2.6,
+        });
 
-        this._passLabel = this._makeLabel(btn, 0, 0, w - 16, 24, new Color(255, 255, 255, 255));
-        btn.on(Node.EventType.TOUCH_END, () => this.passTurn(), this);
+        this._passLabel = this._makeLabel(btn, 0, 0, w - 16, 24, SKETCH_INK);
+        btn.on(Node.EventType.TOUCH_END, () => {
+            if (this._demoStep > 0) this.skipDemo();
+            else this.passTurn();
+        }, this);
         this._passBtn = btn;
         this._refreshPassButton();
     }
 
+    /** Small "?" button in the top-left so players can re-watch the example rounds anytime. */
+    private _buildDemoButton(uiCanvas: Node, siblingIndex: number): void {
+        const btn = new Node('Ladder_DemoBtn');
+        btn.layer = uiCanvas.layer;
+        uiCanvas.addChild(btn);
+        btn.setSiblingIndex(siblingIndex);
+        const s = 48;
+        btn.addComponent(UITransform).setContentSize(s, s);
+        const widget = btn.addComponent(Widget);
+        widget.isAlignTop = true;
+        widget.isAbsoluteTop = true;
+        widget.top = 18 + HudSafeArea.insets().top;
+        widget.isAlignLeft = true;
+        widget.isAbsoluteLeft = true;
+        widget.left = 20 + HudSafeArea.insets().left;
+        widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        widget.updateAlignment();
+
+        btn.angle = -3.2;
+        const g = btn.addComponent(Graphics);
+        SketchDraw.box(g, -s / 2, -s / 2, s, s, SKETCH_YELLOW, 91, {
+            paperBase: false,
+            scribbleDensity: 7,
+            inkWidth: 2.4,
+            wobble: 2.2,
+        });
+
+        const lbl = this._makeLabel(btn, 0, 0, s, 26, SKETCH_INK);
+        lbl.string = '?';
+        btn.on(Node.EventType.TOUCH_END, () => this.watchExampleRounds(), this);
+        this._demoBtn = btn;
+    }
+
     private _refreshPassButton(): void {
         if (!this._passBtn?.isValid || !this._passLabel) return;
+        if (this._demoStep > 0) {
+            this._passBtn.active = true;
+            this._passLabel.string = LadderContent.t('ladder_demo_skip');
+            const op = this._passBtn.getComponent(UIOpacity);
+            if (op) op.opacity = 255;
+            if (this._demoBtn?.isValid) this._demoBtn.active = false;
+            return;
+        }
+        if (this._demoBtn?.isValid) this._demoBtn.active = this._state !== 'ended' && !this._finishing;
+        if (!this._tier || this._tier.passes <= 0) {
+            this._passBtn.active = false;
+            return;
+        }
+        this._passBtn.active = true;
         this._passLabel.string = LadderContent.t('ladder_pass_btn', { n: this._passesLeft });
         const usable = this._state === 'player' && this._passesLeft > 0;
         const op = this._passBtn.getComponent(UIOpacity);
@@ -800,7 +1240,7 @@ export class LadderManager extends Component {
         node.addComponent(UITransform).setContentSize(width, size + 10);
         const lbl = node.addComponent(Label);
         lbl.useSystemFont = true;
-        lbl.fontFamily = 'Arial';
+        lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Arial';
         lbl.fontSize = size;
         lbl.lineHeight = size + 6;
         lbl.isBold = true;
@@ -809,13 +1249,31 @@ export class LadderManager extends Component {
         lbl.overflow = Label.Overflow.SHRINK;
         lbl.color = color;
         lbl.enableOutline = true;
-        lbl.outlineColor = new Color(20, 22, 30, 220);
-        lbl.outlineWidth = 3;
+        lbl.outlineColor = new Color(255, 252, 240, 210);
+        lbl.outlineWidth = 2;
         return lbl;
     }
 
     private _refreshHud(): void {
         if (!this._scoreLabel || !this._statusLabel) return;
+
+        if (this._demoStep > 0) {
+            if (this._tierLabel) this._tierLabel.string = LadderContent.t('ladder_demo_tag', { n: this._demoStep, total: 3 });
+            const key = this._demoStep === 1 ? 'ladder_demo_1' : this._demoStep === 2 ? 'ladder_demo_foul' : 'ladder_demo_2';
+            const title = LadderContent.t(key);
+            if (title !== this._lastScoreText) {
+                this._lastScoreText = title;
+                this._scoreLabel.string = title;
+            }
+            const sub = LadderContent.t('ladder_demo_watch');
+            if (sub !== this._lastStatusText) {
+                this._lastStatusText = sub;
+                this._statusLabel.string = sub;
+                this._statusLabel.color = new Color(255, 255, 255, 235);
+                this._lastLowTime = false;
+            }
+            return;
+        }
 
         if (this._tierLabel) {
             const tierText = LadderContent.t('ladder_tier_line', { rank: this._tierIndex + 1, tier: this._tierName, streak: this._streak });
@@ -851,14 +1309,20 @@ export class LadderManager extends Component {
     }
 
     protected onDestroy(): void {
+        game.off(Game.EVENT_HIDE, this._onAppHide, this);
+        game.off(Game.EVENT_SHOW, this._onAppShow, this);
         this.unscheduleAllCallbacks();
         if (this._hudRoot?.isValid) this._hudRoot.destroy();
         if (this._passBtn?.isValid) this._passBtn.destroy();
+        if (this._demoBtn?.isValid) this._demoBtn.destroy();
+        if (this._selfMarker?.isValid) this._selfMarker.destroy();
         this._coins.length = 0;
         this._faces.clear();
         this._legal.clear();
         this._gl = null;
         this._hudRoot = null;
         this._passBtn = null;
+        this._demoBtn = null;
+        this._selfMarker = null;
     }
 }

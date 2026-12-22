@@ -9,6 +9,9 @@ import { UIConfirm } from './UI/UIConfirm';
 import { UITips } from './UI/UITips';
 import { MemeRewardPopup } from './UI/MemeRewardPopup';
 import { TargetIndicator } from './Effects/TargetIndicator';
+import { Haptics } from './UI/Haptics';
+import { Graphics, Widget } from 'cc';
+import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_RED, SKETCH_YELLOW } from './UI/SketchDraw';
 const { ccclass, property } = _decorator;
 
 @ccclass('UIManager')
@@ -59,7 +62,7 @@ export class UIManager extends Component {
         }
         // 兼容场景中尚未绑定 buttonMusicSwith 属性：按节点名自动查找
         if (!this.buttonMusicSwith) {
-            const musicNode = this.node.getChildByName('BtnMusicSwith');
+            const musicNode = this.node.getChildByName('BtnMusicSwitch') ?? this.node.getChildByName('BtnMusicSwith');
             if (musicNode) this.buttonMusicSwith = musicNode.getComponent(Button);
         }
         if (this.buttonMusicSwith){
@@ -67,11 +70,106 @@ export class UIManager extends Component {
             this._musicOn = SoundManager.instance?.musicEnabled ?? true;
             this._updateMusicIcon();
             this.buttonMusicSwith.node.on(Button.EventType.CLICK, this._onMusicClick, this);
+            this._setupVibrationButton();
         }
+        // Restyle in-game HUD controls into the shared kid-crayon sketchbook style
+        SketchDraw.sketchifyNode(this.buttonBack?.node, SKETCH_RED, 701, { tilt: 2.2, keepSprite: true, scribbleDensity: 7 });
+        SketchDraw.sketchifyNode(this.buttonMusicSwith?.node, SKETCH_BLUE, 702, { tilt: -2.0, keepSprite: true, scribbleDensity: 7 });
+        SketchDraw.sketchifyNode(this.uiLevelPanel, SKETCH_YELLOW, 703, { tilt: -1.6, paperBase: true, scribbleDensity: 11 });
+        SketchDraw.sketchifyNode(this.uiScorePanel, SKETCH_GREEN, 704, { tilt: 1.4, paperBase: true, scribbleDensity: 11 });
+    }
+
+    private _vibeNode: Node | null = null;
+    private _vibeLabel: Label | null = null;
+
+    public get vibeNode(): Node | null {
+        return this._vibeNode;
+    }
+
+    /**
+     * Vibration on/off, drawn next to the music button (same size, no new art needed).
+     * Google Play quality guidance: any haptic feedback should be user-disableable.
+     */
+    private _setupVibrationButton(): void {
+        const music = this.buttonMusicSwith?.node;
+        const parent = music?.parent;
+        const mt = music?.getComponent(UITransform);
+        if (!music || !parent || !mt || this._vibeNode) return;
+        const w = mt.width * Math.abs(music.scale.x);
+        const h = mt.height * Math.abs(music.scale.y);
+
+        const node = new Node('BtnVibration');
+        node.layer = music.layer;
+        parent.addChild(node);
+        node.setSiblingIndex(music.getSiblingIndex());
+        node.addComponent(UITransform).setContentSize(w, h);
+
+        const mw = music.getComponent(Widget);
+        if (mw && mw.isAlignRight) {
+            const vw = node.addComponent(Widget);
+            vw.isAlignRight = true;
+            vw.isAbsoluteRight = mw.isAbsoluteRight;
+            vw.right = mw.right + (mw.isAbsoluteRight ? w + 14 : 0);
+            if (mw.isAlignTop) { vw.isAlignTop = true; vw.isAbsoluteTop = mw.isAbsoluteTop; vw.top = mw.top; }
+            vw.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+            vw.updateAlignment();
+            if (!mw.isAbsoluteRight) node.setPosition(music.position.x - w - 14, music.position.y, 0);
+        } else {
+            node.setPosition(music.position.x - w - 14, music.position.y, 0);
+        }
+
+        node.angle = 2.4;
+        const g = node.addComponent(Graphics);
+        SketchDraw.box(g, -w / 2 + 2, -h / 2 + 2, w - 4, h - 4, SKETCH_YELLOW, 705, {
+            paperBase: false,
+            scribbleDensity: 7,
+            inkWidth: 2.4,
+            wobble: 2.0,
+        });
+
+        const ln = new Node('Icon');
+        ln.layer = node.layer;
+        node.addChild(ln);
+        ln.addComponent(UITransform).setContentSize(w, h);
+        const lbl = ln.addComponent(Label);
+        lbl.useSystemFont = true;
+        lbl.fontSize = Math.round(h * 0.46);
+        lbl.lineHeight = Math.round(h * 0.6);
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        lbl.overflow = Label.Overflow.SHRINK;
+        this._vibeLabel = lbl;
+
+        const btn = node.addComponent(Button);
+        btn.transition = Button.Transition.SCALE;
+        btn.zoomScale = 0.9;
+        node.on(Button.EventType.CLICK, () => {
+            Haptics.enabled = !Haptics.enabled;
+            if (Haptics.enabled) Haptics.combo(2);
+            this._refreshVibrationButton();
+        }, this);
+        this._vibeNode = node;
+        this._refreshVibrationButton();
+    }
+
+    private _refreshVibrationButton(): void {
+        if (!this._vibeLabel || !this._vibeNode) return;
+        const on = Haptics.enabled;
+        this._vibeLabel.string = on ? '📳' : '📴';
+        const op = this._vibeNode.getComponent(UIOpacity) ?? this._vibeNode.addComponent(UIOpacity);
+        op.opacity = on ? 255 : 150;
     }
 
     onDestroy(): void {
         this.buttonMusicSwith?.node?.off(Button.EventType.CLICK, this._onMusicClick, this);
+    }
+
+    /** The vibration toggle follows the music button (result panels hide music; vibe must not float over them). */
+    protected update(): void {
+        const music = this.buttonMusicSwith?.node;
+        if (this._vibeNode?.isValid && music && this._vibeNode.active !== music.active) {
+            this._vibeNode.active = music.active;
+        }
     }
 
     /** 点击音乐按钮：开/关 BGM 并切换图标 */
@@ -87,7 +185,8 @@ export class UIManager extends Component {
         if (!this.buttonMusicSwith) return;
 
         const buttonNode = this.buttonMusicSwith.node;
-        const sprite = buttonNode.getComponent(Sprite) ?? buttonNode.getComponentInChildren(Sprite);
+        const overlaySprite = buttonNode.getChildByName('SketchIconOverlay')?.getComponent(Sprite) ?? null;
+        const sprite = overlaySprite ?? buttonNode.getComponent(Sprite) ?? buttonNode.getComponentInChildren(Sprite);
         if (!sprite) {
             console.warn('[UIManager] BtnMusicSwith 上找不到 Sprite 组件');
             return;
@@ -147,6 +246,7 @@ export class UIManager extends Component {
         if (this.uiLevelPanel) this.uiLevelPanel.active = true;
         if (this.uiScorePanel) this.uiScorePanel.active = true;
         if (this.buttonBack?.node) this.buttonBack.node.active = true;
+        if (this.buttonMusicSwith?.node) this.buttonMusicSwith.node.active = true;
         if (this.labelCoinsLeft?.node) this.labelCoinsLeft.node.active = true;
     }
 
@@ -155,6 +255,8 @@ export class UIManager extends Component {
         if (this.uiLevelPanel) this.uiLevelPanel.active = false;
         if (this.uiScorePanel) this.uiScorePanel.active = false;
         if (this.buttonBack?.node) this.buttonBack.node.active = false;
+        if (this.buttonMusicSwith?.node) this.buttonMusicSwith.node.active = false;
+        if (this._vibeNode?.isValid) this._vibeNode.active = false;
         // The coins-left counter and the tutorial hand/arrows used to stay on top of
         // the result panel (stale "Left: N", a hand pointing at a finished board).
         if (this.labelCoinsLeft?.node) this.labelCoinsLeft.node.active = false;

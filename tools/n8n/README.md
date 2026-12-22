@@ -12,6 +12,12 @@ Webhook from the Blockly editor → commits a new meme PNG + JSON into the GitHu
 | [`coinduel-gdrive-cdn-sync.json`](coinduel-gdrive-cdn-sync.json) | Drive file created | Uploads a texture and upserts `cdn/manifest.json`. See [GDRIVE_CDN_SYNC.md](GDRIVE_CDN_SYNC.md). |
 | [`coinduel-gdrive-cdn-delete.json`](coinduel-gdrive-cdn-delete.json) | Drive file deleted | Removes the texture and its manifest entry. |
 | `coinduel-add-meme.json` | Editor webhook (below) | Adds a meme PNG + JSON to the CDN from the Blockly editor. |
+| [`coinduel-publish-ladder.json`](coinduel-publish-ladder.json) | Google Sheet (manual / 15-min) or webhook | Publishes ladder tiers, sudden death, rewards and strings to `cdn/ladder.json` + bumps the manifest. See [LADDER_CONTENT.md](LADDER_CONTENT.md). |
+| `coinduel-save-level.json` | Editor webhook | Commits `cdn/levels/{id}.json` **and** bumps its manifest hash (added 2026-12). |
+
+> **Repo target (fixed 2026-12):** every workflow now defaults to `Shadow-Candle-Studio/LiteProjects@main`, the repo the game reads (`CdnConfig.ts`). `coinduel-add-meme` used to default to `Meyyds34555343/LiteProjects@behavior-scratch`, so editor memes never reached players. If you imported it before, update **Repo Config** in n8n.
+
+Tests for the ladder pipeline: `node tools/n8n/test-ladder-content.mjs`.
 
 The art pipeline stops at `02_Approved_Assets/` — it does **not** publish to the
 game. To ship an approved asset, drop it into the CDN sync folder, or point
@@ -65,7 +71,7 @@ suite when nothing is listening on port 8787.
    (fine-grained, Contents Read/Write on `LiteProjects`).  
    Optional: also set Global Variable `GITHUB_PAT` (read as `$vars.GITHUB_PAT`).  
    Do **not** rely on `$env` on n8n Cloud — it is often blocked and causes HTTP 500.
-4. Optional: set `webhookSecret`. Defaults: `Meyyds34555343` / `LiteProjects` / `behavior-scratch`.
+4. Optional: set `webhookSecret`. Defaults: `Shadow-Candle-Studio` / `LiteProjects` / `main` (must match `CdnConfig.ts`).
 5. **Save** → **Active** (toggle on).
 6. Open the **Webhook** node → copy the **Production** URL  
    (looks like `https://<your>.app.n8n.cloud/webhook/coinduel-add-meme`).

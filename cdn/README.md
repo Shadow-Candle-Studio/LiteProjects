@@ -29,6 +29,7 @@ Drop assets here. The game pulls them through `AssetSyncManager` (hash-diff, cac
 ```text
 cdn/
   manifest.json          # bump version + item.hash when a file changes
+  ladder.json            # ladder tiers: board (coins/colors/memes), walls, mud, passes, rewards, strings (n8n: coinduel-publish-ladder)
   memes/
     index.json           # meme list bundle
     <memeId>.json        # single meme (textures + behaviors[])

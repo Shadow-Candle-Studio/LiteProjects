@@ -1,4 +1,6 @@
 import { macro, ResolutionPolicy, screen, sys, view } from 'cc';
+import { AndroidBack } from './AndroidBack';
+import { JuiceKit } from './JuiceKit';
 
 const DESIGN_W = 1280;
 const DESIGN_H = 720;
@@ -28,6 +30,9 @@ export class ScreenFit {
         if (sys.isMobile && sys.isBrowser) {
             view.setOrientation(macro.ORIENTATION_LANDSCAPE);
         }
+        // Every scene calls install() first, so it is also the one place for app-wide setup.
+        AndroidBack.install();
+        JuiceKit.quietConsole();
         ScreenFit.apply();
         if (ScreenFit._installed) return;
         ScreenFit._installed = true;

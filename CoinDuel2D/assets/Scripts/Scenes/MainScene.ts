@@ -1,4 +1,4 @@
-import { _decorator, Button, Component, director, Node, Label, resources, instantiate, Prefab } from 'cc';
+import { _decorator, Button, Component, director, Graphics, Node, Label, resources, instantiate, Prefab, Sprite, UITransform, Widget } from 'cc';
 import { LevelManager } from '../LevelManager';
 import { SoundManager } from '../SoundManager';
 import { I18n } from '../I18n';
@@ -12,6 +12,11 @@ import { GameMode, GameScene } from './GameScene';
 import { MemeRewardPopup } from '../UI/MemeRewardPopup';
 import { ScreenFit } from '../UI/ScreenFit';
 import { JuiceKit } from '../UI/JuiceKit';
+import { MemeBackdrop } from '../UI/MemeBackdrop';
+import { AndroidBack } from '../UI/AndroidBack';
+import { Haptics } from '../UI/Haptics';
+import { SketchDraw, SKETCH_BLUE, SKETCH_BROWN, SKETCH_GREEN, SKETCH_INK, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
+import { Color, Vec3 } from 'cc';
 const { ccclass, property } = _decorator;
 
 @ccclass('MainScene')
@@ -47,6 +52,20 @@ export class MainScene extends Component {
         }
 
         this._setupCodex();
+        // Floating meme coins framing the CoinDuel logo & menu buttons (just above the background).
+        const canvas = this.node.parent ?? this.node;
+        const logoNode = canvas.getChildByName('Logo');
+        const bgIdx = logoNode ? Math.max(1, logoNode.getSiblingIndex()) : 1;
+        SketchDraw.attachPaperBackdrop(canvas, bgIdx);
+        MemeBackdrop.attach(canvas, 'menu', bgIdx + 1);
+
+        // Android Back: close the codex if it is open; otherwise "press again to exit".
+        AndroidBack.setHandler(this._onBack);
+        AndroidBack.onExitHint = () => {
+            const canvas = this.node.parent ?? this.node;
+            JuiceKit.caption(canvas, new Vec3(0, -220, 0), I18n.t('exit_hint'), new Color(255, 255, 255, 255), 28, true);
+            Haptics.tap();
+        };
 
         if (this.menuLayout) {
             // Auto-wire the stack when the designer did not drag optional refs in.
@@ -69,6 +88,7 @@ export class MainScene extends Component {
             this.menuLayout.apply();
         }
         UITweens.tuneButtons(this.node.parent ?? this.node);
+        this._sketchifyMainButtons();
         if (JuiceKit.isRelease) JuiceKit.stripDebugOverlays(director.getScene());
 
         if (this.btnLevels?.node) {
@@ -120,6 +140,13 @@ export class MainScene extends Component {
         }
     }
 
+    /** Restyle Level Mode, Ladder Mode, and PvP buttons into uneven hand-drawn crayon buttons. */
+    private _sketchifyMainButtons(): void {
+        SketchDraw.sketchifyNode(this.btnLevels?.node, SKETCH_BLUE, 511, { tilt: -2.1 });
+        SketchDraw.sketchifyNode(this.btnLadder?.node, SKETCH_RED, 512, { tilt: 1.8 });
+        SketchDraw.sketchifyNode(this.btnPVP?.node, SKETCH_GREEN, 513, { tilt: -1.5 });
+    }
+
     start(){
         I18n.init(() => {
             this._translateLabels();
@@ -151,9 +178,10 @@ export class MainScene extends Component {
                                     ? 'main_update_err_running'
                                     : 'main_update_err_download';
                         console.warn('[Update] 更新失败:', err);
+                        // Offline / CDN down is normal on phones: the game runs from its cache and
+                        // bundled content, so never show players a scary "update failed" line.
                         if (this.labelUpdateMessage) {
-                            this.labelUpdateMessage.string = I18n.t('main_update_error')
-                                + I18n.t(errKey, { code: 0, file: '' });
+                            this.labelUpdateMessage.string = '';
                         }
                     } else {
                         console.log('[Update] 更新完成 / skipped');
@@ -234,6 +262,19 @@ export class MainScene extends Component {
             }
         };
         walk(scene);
+    }
+
+    private _onBack = (): boolean => {
+        if (this._codexHost?.isOpen) {
+            this._codexHost.close();
+            return true;
+        }
+        return false;
+    };
+
+    protected onDestroy(): void {
+        AndroidBack.clearHandler(this._onBack);
+        AndroidBack.onExitHint = null;
     }
 
     private showMenus(e:boolean){

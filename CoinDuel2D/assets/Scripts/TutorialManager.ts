@@ -370,12 +370,7 @@ export class TutorialManager extends Component {
             return false;
         }
 
-        // 拖拽步驟只允許操作提示中的來源硬幣
-        if (coin !== step.sourceCoin) {
-            console.log('[Tutorial] drag blocked: only', step.sourceCoin?.name, 'is allowed');
-            return false;
-        }
-
+        // 拖拽步驟：允許玩家自由拖拽任一可操作硬幣（保留教學提示與箭頭，不鎖死順序）。
         this._draggedCoin = coin;
         this._activePowerTier = null;
         this._hideGestureHint();
@@ -423,19 +418,14 @@ export class TutorialManager extends Component {
         this._showHint(step.hintKey);
     }
 
-    /** 硬币碰撞时调用，验证是否击中目标 */    public onCoinHit(hitCoin: Node): void {
+    /** 硬币碰撞时调用：新手教程放宽规则，击中任意硬币均算有效命中。 */
+    public onCoinHit(hitCoin: Node): void {
         if (!this._active) return;
         const step = this._steps[this._currentStepIndex];
         if (!step || step.type !== 'drag') return;
 
-        // 目标硬币被撞到 → 记录（用引用比对，硬币被打飞后索引会变）
-        if (hitCoin === step.targetCoin) {
-            this._hitTargetThisTurn = true;
-            console.log('[Tutorial] target hit:', hitCoin.name);
-        } else {
-            console.log('[Tutorial] hit a different coin:', hitCoin.name,
-                '(target was', step.targetCoin?.name + ')');
-        }
+        this._hitTargetThisTurn = true;
+        console.log('[Tutorial] coin hit:', hitCoin.name);
     }
 
     /**
@@ -450,23 +440,22 @@ export class TutorialManager extends Component {
 
         const hitCount = this.gameLogic?.coinHitCount ?? 0;
         const fallCount = this.gameLogic?.coinFallCount ?? 0;
+        const coinsBeforeClear = this.gameLogic?.countCoins() ?? 0;
 
-        // 教程要求必须命中当前步骤指定的目标硬币，且没有硬币掉出桌面。
-        // 否则按出手前的快照还原这一发，让玩家重试当前步骤。
-        const hitTarget = this._hitTargetThisTurn;
+        // 放宽规则：新手教程可以打场上任意「1 枚」硬币（不强制固定顺序），
+        // 但撞到 2 枚及以上或掉出桌面仍按核心规则判犯规。
+        const cleanSingleHit = hitCount === 1;
 
-        if (hitTarget && fallCount === 0) {
-            // ✅ 撞到了硬币 → 继续正常结算（出手硬币被打飞消失）
+        if (cleanSingleHit && fallCount === 0) {
+            // ✅ 撞到了任意硬币 → 继续正常结算（出手硬币被打飞消失）
             this._foulCount = 0;
-            // 在推进索引之前，记录当前步是否为最终步
-            this._wasLastStep = step.isFinal;
-            if (step.isFinal) {
-                // 最后一步完成 → 显示完成提示，打飞特效结束后由 processResult 调用 skipTutorial
+            // 若本发清完只剩最后 1 枚，或已到教程最后一步，即结束教程并判胜
+            this._wasLastStep = step.isFinal || coinsBeforeClear <= 2;
+            if (this._wasLastStep) {
                 this._showHint('tutorial_complete');
             } else {
-                // 立即推进步骤索引（让 onCoinDragStart 马上用新步骤的 sourceCoin）
                 this._currentStepIndex++;
-                // 延迟到打飞动画结束后更新 UI
+                // 延迟到打飞动画结束后按场上剩余硬币动态更新提示
                 this.scheduleOnce(() => {
                     if (this._active) {
                         this._beginCurrentStep();
@@ -485,9 +474,8 @@ export class TutorialManager extends Component {
 
             if (fallCount > 0) {
                 this._showHint('tutorial_foul_fall');
-            } else if (hitCount > 0) {
-                // 撞到了别的硬币，没有按教程指定的顺序击打
-                this._showHint('tutorial_wrong_target');
+            } else if (hitCount >= 2) {
+                this._showHint('tutorial_foul_multi_hit');
             } else {
                 // 没撞到任何硬币（空挥）
                 this._showHint('tutorial_miss');
@@ -557,22 +545,41 @@ export class TutorialManager extends Component {
         }, this._introAutoDelay);
     }
 
-    /** 开始拖拽步骤：高亮硬币 + 显示手势提示 + 目标指示器 */
+    /** 开始拖拽步骤：高亮建议硬币 + 显示手势提示 + 目标指示器（若玩家自由选了其他路线则自动适配场上剩余硬币） */
     private _beginDragStep(step: ResolvedDragStep): void {
         this._activePowerTier = null;
-        const { sourceCoin, targetCoin } = step;
-        // 硬币已在上一击被打飞（例如教程中途状态丢失）→ 跳过该步，避免教程卡死
-        if (!sourceCoin || !sourceCoin.isValid || !targetCoin || !targetCoin.isValid) {
-            if (this._currentStepIndex < this._steps.length - 1) {
-                this._currentStepIndex++;
-                this._beginCurrentStep();
-            } else {
-                this.skipTutorial();
-            }
+        const liveCoins = (this.gameLogic?.coinGroup?.children ?? []).filter(
+            (c) => c.isValid && c.active && !!c.getComponent(CoinController),
+        );
+        if (liveCoins.length < 2) {
+            this.skipTutorial();
             return;
         }
 
-        // 高亮源硬币
+        // 优先用当前被锁定的接力币作为起手提示；否则沿用步骤预设；再否则取场上第一枚
+        const locked = liveCoins.find((c) => c.getComponent(CoinController)?.allowedOperation);
+        const sourceCoin = (locked && locked.isValid)
+            ? locked
+            : (step.sourceCoin?.isValid && step.sourceCoin.active ? step.sourceCoin : liveCoins[0]);
+
+        // 优先用步骤预设目标（若仍存活且不是起手币）；否则取离起手币最近的另一枚
+        let targetCoin: Node | null = (step.targetCoin?.isValid && step.targetCoin.active && step.targetCoin !== sourceCoin)
+            ? step.targetCoin
+            : null;
+        if (!targetCoin) {
+            let bestDist = Number.POSITIVE_INFINITY;
+            for (const c of liveCoins) {
+                if (c === sourceCoin) continue;
+                const d = Math.hypot(c.position.x - sourceCoin.position.x, c.position.y - sourceCoin.position.y);
+                if (d < bestDist) { bestDist = d; targetCoin = c; }
+            }
+        }
+        if (!targetCoin) {
+            this.skipTutorial();
+            return;
+        }
+
+        // 高亮建议源硬币
         this._clearCoinHighlight();
         this._highlightCoin(sourceCoin);
 

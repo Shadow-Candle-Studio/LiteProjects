@@ -48,6 +48,18 @@ export class UIConfirm extends Component {
         this._onResultCallback = null;
     }
 
+    /** Android Back on an open dialog = tapping Cancel (so callers can undo pauses). */
+    public cancel(): void {
+        if (!this.node.active) return;
+        const cb = this._onResultCallback;
+        this.close();
+        cb?.(false);
+    }
+
+    public get isOpen(): boolean {
+        return this.node.activeInHierarchy;
+    }
+
     /** 翻译按钮内的 Label 文字 */
     private _translateButtons(): void {
         const btnOkLabel = this.btnOk?.node.getComponentInChildren(Label);

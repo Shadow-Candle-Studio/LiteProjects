@@ -1,5 +1,5 @@
 {
-  "version": 21,
+  "version": 23,
   "baseUrl": "",
   "memeConfig": "memes/index.json",
   "levelConfig": "levels/demo_behavior.json",
@@ -242,6 +242,11 @@
       "filename": "memes/maodie_cat_01.json",
       "hash": "meme-maodie_cat_01-demo-v1",
       "kind": "meme"
+    },
+    {
+      "filename": "ladder.json",
+      "hash": "ladder-cdn-2026-12-15-v2",
+      "kind": "json"
     }
   ]
 }

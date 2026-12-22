@@ -33,6 +33,7 @@ import { SoundManager } from '../SoundManager';
 import { I18n } from '../I18n';
 import { UITweens } from '../UI/UITweens';
 import { JuiceKit } from '../UI/JuiceKit';
+import { SketchDraw, SKETCH_INK, SKETCH_PAPER } from '../UI/SketchDraw';
 
 const { ccclass, property } = _decorator;
 
@@ -93,19 +94,48 @@ function gfx(node: Node): Graphics {
     return node.getComponent(Graphics) ?? node.addComponent(Graphics);
 }
 
+function nameSeed(node: Node, salt = 0): number {
+    let h = 131 + salt;
+    const s = node.name || 'sketch';
+    for (let i = 0; i < s.length; i++) {
+        h = (h * 33 + s.charCodeAt(i)) & 0x7fffffff;
+    }
+    return h % 9973;
+}
+
 function disc(node: Node, d: number, fill: Color | null, stroke: Color | null, w = 0): Graphics {
     const g = gfx(node);
     g.clear();
+    const r = d / 2;
+    const seed = nameSeed(node, Math.round(d));
     if (fill) {
-        g.fillColor = fill;
-        g.circle(0, 0, d / 2);
-        g.fill();
+        SketchDraw.circle(g, 0, 0, r, fill, seed);
     }
     if (stroke && w > 0) {
+        // Wobbly double-traced pencil ring
+        const segs = 18;
+        let s = (seed * 9301 + 49297) % 233280;
+        const rand = () => {
+            s = (s * 9301 + 49297) % 233280;
+            return s / 233280;
+        };
         g.strokeColor = stroke;
-        g.lineWidth = w;
-        g.circle(0, 0, d / 2);
-        g.stroke();
+        g.lineWidth = Math.max(1.8, w);
+        for (let pass = 0; pass < 2; pass++) {
+            if (pass === 1) {
+                g.strokeColor = new Color(stroke.r, stroke.g, stroke.b, Math.round(stroke.a * 0.55));
+                g.lineWidth = Math.max(1.2, w * 0.65);
+            }
+            for (let i = 0; i <= segs + 1; i++) {
+                const a = (i / segs) * Math.PI * 2;
+                const rr = r * (0.96 + rand() * 0.08);
+                const px = Math.cos(a) * rr;
+                const py = Math.sin(a) * rr;
+                if (i === 0) g.moveTo(px, py);
+                else g.lineTo(px, py);
+            }
+            g.stroke();
+        }
     }
     return g;
 }
@@ -118,17 +148,37 @@ function panel(
     g.clear();
     const x = -w / 2;
     const y = -h / 2;
-    if (fill) {
-        g.fillColor = fill;
-        g.roundRect(x, y, w, h, r);
-        g.fill();
+
+    // Keep fullscreen translucent dark dimmers plain so they don't scribble over the screen
+    const isBackdropDim = !!fill && fill.a < 215 && fill.r < 65 && fill.g < 65 && fill.b < 65 && !stroke;
+    if (isBackdropDim || w < 10 || h < 10) {
+        if (fill) {
+            g.fillColor = fill;
+            g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+            g.fill();
+        }
+        if (stroke && sw > 0) {
+            g.strokeColor = stroke;
+            g.lineWidth = sw;
+            g.roundRect(x, y, w, h, Math.min(r, w / 2, h / 2));
+            g.stroke();
+        }
+        node.getComponent(UITransform)?.setContentSize(w, h);
+        return g;
     }
-    if (stroke && sw > 0) {
-        g.strokeColor = stroke;
-        g.lineWidth = sw;
-        g.roundRect(x, y, w, h, r);
-        g.stroke();
-    }
+
+    const seed = nameSeed(node, Math.round(w + h));
+    const baseColor = fill ?? SKETCH_PAPER;
+    const isLightPaper = baseColor.r > 220 && baseColor.g > 210 && baseColor.b > 190;
+    const isDarkSlate = baseColor.r < 55 && baseColor.g < 55 && baseColor.b < 65;
+
+    SketchDraw.box(g, x, y, w, h, baseColor, seed, {
+        paperBase: isLightPaper,
+        scribbleDensity: isLightPaper ? 24 : (isDarkSlate ? 16 : 10),
+        inkWidth: sw > 0 ? Math.max(2.0, sw) : 2.2,
+        wobble: Math.min(2.6, Math.max(1.2, Math.min(w, h) * 0.03)),
+    });
+
     node.getComponent(UITransform)?.setContentSize(w, h);
     return g;
 }
@@ -246,9 +296,9 @@ export class MemeDictionaryUI extends Component {
         // The shrink is cosmetic; closing must NOT depend on a tween callback
         // (a re-open or scene change can kill the tween mid-flight). The
         // scheduleOnce fires on the component scheduler no matter what.
-        UITweens.popOut(node, () => { node.active = false; });
+        UITweens.popOut(node, () => { this._finishHide(); });
         this.unschedule(this._finishHide);
-        this.scheduleOnce(this._finishHide, 0.18);
+        this.scheduleOnce(this._finishHide, 0.22);
     };
 
     private _finishHide(): void {
@@ -1094,6 +1144,7 @@ export class MemeDictionaryUI extends Component {
 
         // Rarity is only known once the meme has been met.
         if (this._rarityTag) {
+            this._rarityTag.active = true;
             const t = this._rarityTag.getComponent(UITransform)!;
             panel(this._rarityTag, t.width, t.height, 6, unknown ? PAPER_EDGE : tint, INK, 2);
         }
@@ -1204,7 +1255,7 @@ export class MemeDictionaryUI extends Component {
         this._refreshEquip(meme, true);
     }
 
-    /** Empty right page when the catalogue has nothing at all. */
+    /** Empty right page when the catalogue or active filter has no matching memes. */
     private _renderEmptyRightPage(): void {
         if (this._nameLabel) this._nameLabel.string = '—';
         if (this._subLabel) this._subLabel.string = '';
@@ -1212,8 +1263,13 @@ export class MemeDictionaryUI extends Component {
         if (this._unlockLabel) this._unlockLabel.string = '';
         if (this._rightPageNum) this._rightPageNum.string = '';
         if (this._newBadge) this._newBadge.active = false;
+        if (this._equipPill) this._equipPill.active = false;
+        if (this._rarityTag) this._rarityTag.active = false;
+        if (this._artSprite) this._artSprite.spriteFrame = null;
+        const playBtn = this._playButton?.getComponent(Button);
+        if (playBtn) playBtn.interactable = false;
         if (this._loreLabel) {
-            this._loreLabel.string = '圖鑑還在載入中…';
+            this._loreLabel.string = 'No memes unlocked in this filter yet.';
             this._loreLabel.color = INK_SOFT;
         }
     }
@@ -1240,7 +1296,12 @@ export class MemeDictionaryUI extends Component {
 
         // Sit just behind the slot, not over it.
         const parent = card.node.parent!;
-        parent.insertChild(ring, Math.max(0, parent.children.indexOf(card.node)));
+        const targetIdx = Math.max(0, parent.children.indexOf(card.node));
+        if (ring.parent === parent) {
+            ring.setSiblingIndex(targetIdx);
+        } else {
+            parent.insertChild(ring, targetIdx);
+        }
         ring.setPosition(card.node.position.x, card.node.position.y, 0);
         ring.active = true;
 

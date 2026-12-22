@@ -14,7 +14,10 @@
       "name": "Webhook",
       "type": "n8n-nodes-base.webhook",
       "typeVersion": 2,
-      "position": [-200, 300],
+      "position": [
+        -200,
+        300
+      ],
       "webhookId": "coinduel-save-level",
       "notes": "POST { levelId, levelJson, secret? }. Editor calls this instead of holding a GitHub token."
     },
@@ -22,11 +25,36 @@
       "parameters": {
         "assignments": {
           "assignments": [
-            { "id": "a1", "name": "owner", "value": "Shadow-Candle-Studio", "type": "string" },
-            { "id": "a2", "name": "repo", "value": "LiteProjects", "type": "string" },
-            { "id": "a3", "name": "branch", "value": "main", "type": "string" },
-            { "id": "a4", "name": "levelsPath", "value": "cdn/levels", "type": "string" },
-            { "id": "a5", "name": "webhookSecret", "value": "", "type": "string" }
+            {
+              "id": "a1",
+              "name": "owner",
+              "value": "Shadow-Candle-Studio",
+              "type": "string"
+            },
+            {
+              "id": "a2",
+              "name": "repo",
+              "value": "LiteProjects",
+              "type": "string"
+            },
+            {
+              "id": "a3",
+              "name": "branch",
+              "value": "main",
+              "type": "string"
+            },
+            {
+              "id": "a4",
+              "name": "levelsPath",
+              "value": "cdn/levels",
+              "type": "string"
+            },
+            {
+              "id": "a5",
+              "name": "webhookSecret",
+              "value": "",
+              "type": "string"
+            }
           ]
         },
         "options": {}
@@ -35,7 +63,10 @@
       "name": "Repo Config",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
-      "position": [20, 300],
+      "position": [
+        20,
+        300
+      ],
       "notes": "Branch is `main` — the branch the game reads from."
     },
     {
@@ -46,18 +77,29 @@
       "name": "Validate Level",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [240, 300]
+      "position": [
+        240,
+        300
+      ]
     },
     {
       "parameters": {
         "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
           "conditions": [
             {
               "id": "c1",
               "leftValue": "={{ $json.ok }}",
               "rightValue": "",
-              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
           ],
           "combinator": "and"
@@ -68,7 +110,10 @@
       "name": "Valid?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [460, 300]
+      "position": [
+        460,
+        300
+      ]
     },
     {
       "parameters": {
@@ -77,7 +122,10 @@
         "nodeCredentialType": "githubApi",
         "options": {
           "response": {
-            "response": { "neverError": true, "responseFormat": "json" }
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
           }
         }
       },
@@ -85,7 +133,10 @@
       "name": "Get Current File",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [680, 200],
+      "position": [
+        680,
+        200
+      ],
       "notes": "Needed to overwrite an existing file: GitHub's PUT requires the current blob sha."
     },
     {
@@ -96,18 +147,29 @@
       "name": "Merge SHA",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [900, 200]
+      "position": [
+        900,
+        200
+      ]
     },
     {
       "parameters": {
         "conditions": {
-          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
           "conditions": [
             {
               "id": "c2",
               "leftValue": "={{ $json.ok }}",
               "rightValue": "",
-              "operator": { "type": "boolean", "operation": "true", "singleValue": true }
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
             }
           ],
           "combinator": "and"
@@ -118,7 +180,10 @@
       "name": "Ready to Commit?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2,
-      "position": [1120, 200]
+      "position": [
+        1120,
+        200
+      ]
     },
     {
       "parameters": {
@@ -131,7 +196,10 @@
         "jsonBody": "={{ JSON.stringify({ message: $json.commitMessage, content: $json.contentBase64, branch: $json.branch, ...($json.sha ? { sha: $json.sha } : {}) }) }}",
         "options": {
           "response": {
-            "response": { "neverError": true, "responseFormat": "json" }
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
           }
         }
       },
@@ -139,7 +207,10 @@
       "name": "Commit Level",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1340, 120]
+      "position": [
+        1340,
+        120
+      ]
     },
     {
       "parameters": {
@@ -149,7 +220,10 @@
       "name": "Summarize",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1560, 120]
+      "position": [
+        1560,
+        120
+      ]
     },
     {
       "parameters": {
@@ -158,9 +232,18 @@
         "options": {
           "responseHeaders": {
             "entries": [
-              { "name": "Access-Control-Allow-Origin", "value": "*" },
-              { "name": "Access-Control-Allow-Headers", "value": "Content-Type, X-Coinduel-Secret" },
-              { "name": "Access-Control-Allow-Methods", "value": "POST, OPTIONS" }
+              {
+                "name": "Access-Control-Allow-Origin",
+                "value": "*"
+              },
+              {
+                "name": "Access-Control-Allow-Headers",
+                "value": "Content-Type, X-Coinduel-Secret"
+              },
+              {
+                "name": "Access-Control-Allow-Methods",
+                "value": "POST, OPTIONS"
+              }
             ]
           }
         }
@@ -169,7 +252,10 @@
       "name": "Respond",
       "type": "n8n-nodes-base.respondToWebhook",
       "typeVersion": 1.1,
-      "position": [1800, 220]
+      "position": [
+        2700,
+        220
+      ]
     },
     {
       "parameters": {
@@ -179,7 +265,10 @@
       "name": "Error Payload",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1340, 340]
+      "position": [
+        1340,
+        340
+      ]
     },
     {
       "parameters": {
@@ -192,45 +281,309 @@
       "name": "Setup",
       "type": "n8n-nodes-base.stickyNote",
       "typeVersion": 1,
-      "position": [-200, -220]
+      "position": [
+        -200,
+        -220
+      ]
+    },
+    {
+      "id": "sl-saved",
+      "name": "Level Saved?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1700,
+        120
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "s1",
+              "leftValue": "={{ $json.ok }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "sl-getman",
+      "name": "Get Manifest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1900,
+        0
+      ],
+      "parameters": {
+        "url": "=https://api.github.com/repos/{{ $('Merge SHA').first().json.owner }}/{{ $('Merge SHA').first().json.repo }}/contents/cdn/manifest.json?ref={{ $('Merge SHA').first().json.branch }}",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "sl-buildman",
+      "name": "Build Manifest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Upsert levels/{id}.json with a fresh hash so AssetSyncManager re-downloads it.\nconst base = $('Merge SHA').first().json;\nconst res = $input.first().json || {};\nif (!res.content || !res.sha) {\n  return [{ json: { skip: true, reason: 'manifest GET failed (' + (res.statusCode || '?') + ')' } }];\n}\nconst manifest = JSON.parse(Buffer.from(String(res.content).replace(/\\n/g, ''), 'base64').toString('utf8'));\nif (!Array.isArray(manifest.items)) manifest.items = [];\nconst filename = 'levels/' + base.levelId + '.json';\nconst row = { filename, hash: 'editor-level-' + base.levelId + '-' + Date.now().toString(36), kind: 'level' };\nconst i = manifest.items.findIndex((it) => it && it.filename === filename);\nif (i >= 0) manifest.items[i] = Object.assign({}, manifest.items[i], row); else manifest.items.push(row);\nmanifest.version = Number(manifest.version || 0) + 1;\nreturn [{ json: {\n  skip: false, sha: res.sha, hash: row.hash, version: manifest.version,\n  message: 'editor: bump manifest for ' + filename,\n  contentBase64: Buffer.from(JSON.stringify(manifest, null, 2) + '\\n', 'utf8').toString('base64'),\n} }];"
+      }
+    },
+    {
+      "id": "sl-putman",
+      "name": "Commit Manifest",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2300,
+        0
+      ],
+      "parameters": {
+        "method": "PUT",
+        "url": "=https://api.github.com/repos/{{ $('Merge SHA').first().json.owner }}/{{ $('Merge SHA').first().json.repo }}/contents/cdn/manifest.json",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "githubApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ $json.skip ? JSON.stringify({}) : JSON.stringify({ message: $json.message, content: $json.contentBase64, branch: $('Merge SHA').first().json.branch, sha: $json.sha }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "neverError": true,
+              "responseFormat": "json"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "sl-final",
+      "name": "Final Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// The level commit already succeeded; the manifest bump is reported but never fails the save.\nconst saved = $('Summarize').first().json;\nconst built = $('Build Manifest').first().json;\nconst put = $input.first().json || {};\nconst status = Number(put.statusCode || 0);\nconst manifestOk = !built.skip && (status === 200 || status === 201 || !!(put.commit && put.commit.sha));\nreturn [{ json: Object.assign({}, saved, {\n  manifest: manifestOk\n    ? { ok: true, hash: built.hash, version: built.version }\n    : { ok: false, error: built.skip ? built.reason : ('manifest PUT failed (' + status + '): ' + String(put.message || '')) },\n}) }];"
+      }
     }
   ],
   "connections": {
     "Webhook": {
-      "main": [[{ "node": "Repo Config", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Repo Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Repo Config": {
-      "main": [[{ "node": "Validate Level", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Validate Level",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Validate Level": {
-      "main": [[{ "node": "Valid?", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Valid?": {
       "main": [
-        [{ "node": "Get Current File", "type": "main", "index": 0 }],
-        [{ "node": "Error Payload", "type": "main", "index": 0 }]
+        [
+          {
+            "node": "Get Current File",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Get Current File": {
-      "main": [[{ "node": "Merge SHA", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Merge SHA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Merge SHA": {
-      "main": [[{ "node": "Ready to Commit?", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Ready to Commit?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Ready to Commit?": {
       "main": [
-        [{ "node": "Commit Level", "type": "main", "index": 0 }],
-        [{ "node": "Error Payload", "type": "main", "index": 0 }]
+        [
+          {
+            "node": "Commit Level",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Error Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
       ]
     },
     "Commit Level": {
-      "main": [[{ "node": "Summarize", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Summarize": {
-      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Level Saved?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     },
     "Error Payload": {
-      "main": [[{ "node": "Respond", "type": "main", "index": 0 }]]
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Level Saved?": {
+      "main": [
+        [
+          {
+            "node": "Get Manifest",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Manifest": {
+      "main": [
+        [
+          {
+            "node": "Build Manifest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Manifest": {
+      "main": [
+        [
+          {
+            "node": "Commit Manifest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit Manifest": {
+      "main": [
+        [
+          {
+            "node": "Final Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Final Result": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
     }
   },
   "settings": {

@@ -20,6 +20,7 @@ import {
 import { I18n } from '../I18n';
 import { MemeCollectionManager } from '../Meme/MemeCollectionManager';
 import { UITweens } from './UITweens';
+import { SketchDraw, SKETCH_INK, SKETCH_RED, SKETCH_YELLOW } from './SketchDraw';
 
 const { ccclass, property } = _decorator;
 
@@ -111,23 +112,20 @@ export class CodexMenuButton extends Component {
             badge.addChild(textNode);
             textNode.addComponent(UITransform).setContentSize(64, 28);
             const text = textNode.addComponent(Label);
-            text.useSystemFont = true;
-            text.fontSize = 16;
+            text.fontSize = 15;
             text.lineHeight = 20;
-            text.isBold = true;
-            text.color = PAPER;
+            SketchDraw.styleLabel(text, false);
             text.horizontalAlign = Label.HorizontalAlign.CENTER;
             text.verticalAlign = Label.VerticalAlign.CENTER;
         }
         const g = badge.getComponent(Graphics) ?? badge.addComponent(Graphics);
         g.clear();
-        g.fillColor = BADGE_RED;
-        g.roundRect(-32, -14, 64, 28, 14);
-        g.fill();
-        g.strokeColor = INK;
-        g.lineWidth = 2;
-        g.roundRect(-32, -14, 64, 28, 14);
-        g.stroke();
+        SketchDraw.box(g, -34, -14, 68, 28, SKETCH_RED, 601, {
+            paperBase: false,
+            scribbleDensity: 6,
+            inkWidth: 2.0,
+            wobble: 1.8,
+        });
         const label = badge.getComponentInChildren(Label);
         if (label) label.string = count > 9 ? '9+ NEW' : `${count} NEW`;
         badge.setPosition(BTN_W / 2 - 18, BTN_H / 2 - 4, 0);
@@ -181,26 +179,17 @@ export class CodexMenuButton extends Component {
         if (label) label.string = I18n.t('main_codex');
     }
 
-    /** Parchment face, ink outline, dark bevel underneath. */
+    /** Hand-drawn kid-sketchbook Codex button matching Level Mode & Ladder Mode. */
     private _paint(node: Node): void {
+        node.angle = -2.0;
         const g = node.getComponent(Graphics) ?? node.addComponent(Graphics);
         g.clear();
-
-        // Bevel: a dark slab offset down gives the button physical thickness.
-        g.fillColor = BEVEL;
-        g.roundRect(-BTN_W / 2, -BTN_H / 2 - 5, BTN_W, BTN_H, 12);
-        g.fill();
-
-        // Face.
-        g.fillColor = PAPER;
-        g.roundRect(-BTN_W / 2, -BTN_H / 2, BTN_W, BTN_H, 12);
-        g.fill();
-
-        // Outline.
-        g.strokeColor = INK;
-        g.lineWidth = 3;
-        g.roundRect(-BTN_W / 2, -BTN_H / 2, BTN_W, BTN_H, 12);
-        g.stroke();
+        SketchDraw.box(g, -BTN_W / 2, -BTN_H / 2, BTN_W, BTN_H, SKETCH_YELLOW, 602, {
+            paperBase: false,
+            scribbleDensity: 9,
+            inkWidth: 2.8,
+            wobble: 2.8,
+        });
 
         // Label.
         let labelNode = node.getChildByName('Label');
@@ -213,11 +202,9 @@ export class CodexMenuButton extends Component {
         labelNode.getComponent(UITransform)!.setContentSize(BTN_W, BTN_H);
         labelNode.setPosition(0, 0, 0);
         const label = labelNode.getComponent(Label) ?? labelNode.addComponent(Label);
-        label.useSystemFont = true;
-        label.fontFamily = HAND_FONT;
         label.fontSize = 28;
         label.lineHeight = 32;
-        label.color = INK;
+        SketchDraw.styleLabel(label, true);
         label.horizontalAlign = Label.HorizontalAlign.CENTER;
         label.verticalAlign = Label.VerticalAlign.CENTER;
     }

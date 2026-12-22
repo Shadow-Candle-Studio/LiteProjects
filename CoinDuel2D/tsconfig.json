@@ -4,6 +4,8 @@
 
   /* Add your custom configuration here. */
   "compilerOptions": {
-    "strict": false
+    "strict": false,
+    /* Type-check only: Cocos compiles scripts itself. Lets padStart / includes / Object.entries / flatMap type-check. */
+    "lib": ["es2020", "dom"]
   }
 }

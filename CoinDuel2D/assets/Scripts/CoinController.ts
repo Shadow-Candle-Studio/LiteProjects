@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, RigidBody2D, ERigidBody2DType, EventTouch, Color, Sprite, CircleCollider2D, SpriteFrame, AudioClip, resources, UITransform, Game, game, Graphics } from 'cc';
 import { GameLogic } from './GameLogic';
 import { SoundManager } from './SoundManager';
 const { ccclass } = _decorator;
@@ -357,23 +357,211 @@ export class CoinController extends Component {
             return;
         }
 
-        // 禁止硬币自转（只平移不旋转）
+        // 禁止硬币自转（只平移不旋转），开启 CCD 防止高速发射漏判擦边碰撞
         this._rigidBody.fixedRotation = true;
+        this._rigidBody.bullet = true;
 
-        // 设置物理属性：质量、摩擦力、弹性
+        // 设置物理属性：质量、摩擦力、高弹性（钢珠/台球式硬撞击手感）
         const collider = this.node.getComponent(CircleCollider2D);
         if (collider) {
-            collider.friction = 1;
-            collider.restitution = 0.6;
-            collider.density = 2 / Math.PI * Math.pow(collider.radius, 2)
+            collider.friction = 0.12;
+            collider.restitution = 0.94;
+            collider.density = 2 / Math.PI * Math.pow(collider.radius, 2);
         }
 
         // 节点触摸事件（TOUCH_START/MOVE/END 在同一节点上，Touch 会 capture 后续事件到同一节点）
         this.node.on(Node.EventType.TOUCH_START, this._onPointerDown, this);
+        game.on(Game.EVENT_HIDE, this._onAppHide, this);
         CoinController._live.add(this);
+        this._setupVisualPolish();
+    }
+
+    private _trailGfx: Graphics | null = null;
+    private _trailActive = false;
+    private _shadowNode: Node | null = null;
+    private _sideNode: Node | null = null;
+    private _glossNode: Node | null = null;
+    private _liftY = 0;
+
+    /**
+     * 2.5D coin presentation (physics stays exact 2D circles):
+     *  - ground contact shadow (offset down-right; drifts further when lifted during drag)
+     *  - 3D milled metallic cylinder edge (CoinSide, extruded -7px beneath the face)
+     *  - glossy top-left specular crescent + crisp dark rim (above coin sprite)
+     *  - sleek speed-trail Graphics node (drawn only while moving fast)
+     */
+    private _setupVisualPolish(): void {
+        const ut = this.node.getComponent(UITransform);
+        const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
+        const depth = Math.max(5, Math.round(r * 0.22));
+
+        // 1. Speed trail (sibling 0, behind shadow & coin)
+        if (!this.node.getChildByName('CoinTrail')) {
+            const trail = new Node('CoinTrail');
+            trail.layer = this.node.layer;
+            this.node.addChild(trail);
+            trail.setSiblingIndex(0);
+            trail.addComponent(UITransform).setContentSize(r * 2, r * 2);
+            this._trailGfx = trail.addComponent(Graphics);
+        }
+
+        // 2. Ground contact shadow (offset down-right beneath the extruded coin cylinder)
+        if (!this.node.getChildByName('CoinShadow')) {
+            const sh = new Node('CoinShadow');
+            sh.layer = this.node.layer;
+            this.node.addChild(sh);
+            sh.setSiblingIndex(1);
+            sh.setPosition(4, -depth - 4, 0);
+            sh.addComponent(UITransform).setContentSize(r * 2.5, r * 2.5);
+            const g = sh.addComponent(Graphics);
+            g.fillColor = new Color(3, 9, 7, 50);
+            g.ellipse(0, 0, r * 1.1, r * 0.96);
+            g.fill();
+            g.fillColor = new Color(2, 7, 5, 82);
+            g.ellipse(0, 1, r * 0.96, r * 0.85);
+            g.fill();
+            this._shadowNode = sh;
+        }
+
+        // 3. 2.5D extruded metallic coin side (gives real physical puck thickness)
+        if (!this.node.getChildByName('CoinSide')) {
+            const side = new Node('CoinSide');
+            side.layer = this.node.layer;
+            this.node.addChild(side);
+            side.setSiblingIndex(2);
+            side.setPosition(0, -depth, 0);
+            side.addComponent(UITransform).setContentSize(r * 2.2, r * 2.2);
+            const g = side.addComponent(Graphics);
+            // Warm bronze-gold metallic lower cylinder
+            g.fillColor = new Color(168, 126, 46, 255);
+            g.circle(0, 0, r * 0.97);
+            g.fill();
+            // Deeper shadow crescent along the bottom edge
+            g.strokeColor = new Color(92, 62, 18, 235);
+            g.lineWidth = Math.max(3, depth * 0.55);
+            g.arc(0, 0, r * 0.88, Math.PI * 1.08, Math.PI * 1.92, false);
+            g.stroke();
+            // Subtle milled coin ridges along the visible bottom rim
+            g.strokeColor = new Color(235, 198, 108, 110);
+            g.lineWidth = 1.4;
+            for (let i = -3; i <= 3; i++) {
+                const a = -Math.PI / 2 + i * 0.24;
+                const x = Math.cos(a) * r * 0.93;
+                const y = Math.sin(a) * r * 0.93;
+                g.moveTo(x, y);
+                g.lineTo(x, y + depth * 0.85);
+            }
+            g.stroke();
+            // Crisp dark outer silhouette
+            g.strokeColor = new Color(18, 14, 10, 220);
+            g.lineWidth = 2;
+            g.circle(0, 0, r * 0.97);
+            g.stroke();
+            this._sideNode = side;
+        }
+
+        // 4. Subtle medallion gloss & crisp dark edge (on top of coin sprite)
+        if (!this.node.getChildByName('CoinGloss')) {
+            const gl = new Node('CoinGloss');
+            gl.layer = this.node.layer;
+            this.node.addChild(gl);
+            gl.setPosition(0, 0, 0);
+            gl.addComponent(UITransform).setContentSize(r * 2.1, r * 2.1);
+            const g = gl.addComponent(Graphics);
+            // Crisp thin outer bevel
+            g.strokeColor = new Color(14, 18, 26, 155);
+            g.lineWidth = 2;
+            g.circle(0, 0, r * 0.96);
+            g.stroke();
+            // Subtle warm top-left specular arc
+            g.strokeColor = new Color(255, 255, 255, 115);
+            g.lineWidth = 2.6;
+            g.arc(0, 0, r * 0.84, Math.PI * 0.62, Math.PI * 1.06, false);
+            g.stroke();
+            // Tiny gloss highlight pill near top-left
+            g.fillColor = new Color(255, 255, 255, 75);
+            g.ellipse(-r * 0.34, r * 0.42, r * 0.24, r * 0.11);
+            g.fill();
+            this._glossNode = gl;
+        }
+    }
+
+    /** Smoothly lifts the coin face & side in 2.5D height while dragging/charging, and drops it back on release. */
+    private _updateDragLift(dt: number): void {
+        const target = this._isDragging ? 6 : 0;
+        if (Math.abs(this._liftY - target) < 0.05 && target === 0 && this._liftY === 0) return;
+        const t = Math.min(1, dt * 18);
+        this._liftY += (target - this._liftY) * t;
+        if (Math.abs(this._liftY - target) < 0.05) this._liftY = target;
+
+        const ut = this.node.getComponent(UITransform);
+        const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
+        const depth = Math.max(5, Math.round(r * 0.22));
+
+        const sprNode = this.node.getChildByName('Sprite');
+        if (sprNode) sprNode.setPosition(0, this._liftY, 0);
+        if (this._glossNode?.isValid) this._glossNode.setPosition(0, this._liftY, 0);
+        if (this._sideNode?.isValid) this._sideNode.setPosition(0, this._liftY - depth, 0);
+        const ring = this.node.getChildByName('ColorRing');
+        if (ring) ring.setPosition(0, this._liftY, 0);
+        if (this._shadowNode?.isValid) {
+            // As the coin lifts, its ground shadow shifts slightly further and grows subtly.
+            this._shadowNode.setPosition(4 + this._liftY * 0.45, -depth - 4 - this._liftY * 0.65, 0);
+            const sc = 1 + this._liftY * 0.015;
+            this._shadowNode.setScale(sc, sc, 1);
+        }
+    }
+
+    /** Draws a sleek tapered streak behind fast-moving coins (zero allocations). */
+    private _updateSpeedTrail(): void {
+        const g = this._trailGfx;
+        const rb = this._rigidBody;
+        if (!g?.isValid || !rb) return;
+        const vx = rb.linearVelocity.x;
+        const vy = rb.linearVelocity.y;
+        const speed = Math.hypot(vx, vy);
+        if (speed < 150 || this._isDragging || this.isKnockingOut) {
+            if (this._trailActive) {
+                g.clear();
+                this._trailActive = false;
+            }
+            return;
+        }
+        this._trailActive = true;
+        const ut = this.node.getComponent(UITransform);
+        const r = Math.max(16, (ut ? Math.min(ut.width, ut.height) / 2 : 32));
+        const k = Math.min(1, (speed - 150) / 700);
+        const len = r * (1.2 + k * 2.4);
+        const ux = -vx / speed;
+        const uy = -vy / speed;
+        const px = -uy;
+        const py = ux;
+
+        g.clear();
+        // Soft outer glow wedge
+        g.fillColor = new Color(255, 248, 210, Math.round(28 + k * 52));
+        g.moveTo(px * r * 0.72, py * r * 0.72);
+        g.lineTo(ux * len, uy * len);
+        g.lineTo(-px * r * 0.72, -py * r * 0.72);
+        g.close();
+        g.fill();
+
+        // Brighter inner core streak
+        g.fillColor = new Color(255, 255, 255, Math.round(45 + k * 75));
+        g.moveTo(px * r * 0.34, py * r * 0.34);
+        g.lineTo(ux * len * 0.78, uy * len * 0.78);
+        g.lineTo(-px * r * 0.34, -py * r * 0.34);
+        g.close();
+        g.fill();
+    }
+
+    /** App 切到后台时自动取消拖拽，防止 TOUCH_END 丢失导致硬币卡死在 Static 状态。 */
+    private _onAppHide(): void {
+        if (this._isDragging) this.cancelDrag();
     }
 
     onDestroy() {
+        game.off(Game.EVENT_HIDE, this._onAppHide, this);
         CoinController._live.delete(this);
         // 若销毁时正在拖拽，释放全局锁，避免下一关所有硬币都拖不动
         if (this._isDragging) {
@@ -403,6 +591,7 @@ export class CoinController extends Component {
         this._isDragging = false;
         if (this._gameLogic?.tutorialManager) this._gameLogic.tutorialManager.isDragging = false;
         this._unregisterGlobalEvents();
+        CoinController._anyDragging = false;
 
         this._gameLogic?.setDragDistance(0);
         this._hideDragArrow();
@@ -447,6 +636,8 @@ export class CoinController extends Component {
         if (this._isDragging) {
             this._drawDragLineFromPos(CoinController._lastWorldPos);
         }
+        this._updateSpeedTrail();
+        this._updateDragLift(dt);
 
         if (!this._indicatorActive && !this._targetableActive) return;
 
@@ -473,6 +664,7 @@ export class CoinController extends Component {
     }
 
     private _onPointerDown(event: EventTouch): void {
+        if (this._gameLogic?.inputLocked) return;
         // 天梯：只有玩家自己的发射硬币、且轮到自己时可拖。不能走下面的
         // 「等待中自救解锁」分支，否则 AI 回合或 AI 硬币也能被玩家操作。
         if (this._gameLogic?.ladder
@@ -746,6 +938,26 @@ export class CoinController extends Component {
         if (this._gameLogic?.tutorialManager) this._gameLogic.tutorialManager.isDragging = false;
         this._unregisterGlobalEvents();
 
+        // 使用墙面限位后的拖拽向量计算速度（与箭头视觉一致）
+        const dx = this._clampedDragVec.x;
+        const dy = this._clampedDragVec.y;
+        const dist = Math.hypot(dx, dy);
+
+        // 拖拽距离太短则忽略（防误触）
+        if (dist < 5) {
+            this._gameLogic?.setDragDistance(0);
+            this._hideDragArrow();
+            this._clearTargetableAll();
+            this._gameLogic?.clearAimLine();
+            SoundManager.instance?.stopDragDirectionLoop();
+            if (this._rigidBody) {
+                this._rigidBody.type = ERigidBody2DType.Dynamic;
+                this._rigidBody.gravityScale = 1;
+            }
+            this._gameLogic?.tutorialManager?.onDragCancelled();
+            return;
+        }
+
         // 复位拖拽距离
         this._gameLogic?.setDragDistance(0);
         this._hideDragArrow();
@@ -759,16 +971,6 @@ export class CoinController extends Component {
         // 还原物理属性
         this._rigidBody.type = ERigidBody2DType.Dynamic;
         this._rigidBody.gravityScale = 1;
-
-        // 使用墙面限位后的拖拽向量计算速度（与箭头视觉一致）
-        const dx = this._clampedDragVec.x;
-        const dy = this._clampedDragVec.y;
-
-        // 拖拽距离太短则忽略（防误触）
-        if (dx * dx + dy * dy < 25) {
-            this._gameLogic?.tutorialManager?.onDragCancelled();
-            return;
-        }
 
         // 反方向发射 - 速度与拖拽距离成正比（系数从 GameLogic 读取）
         const factor = this._gameLogic?.velocityFactor ?? 5;

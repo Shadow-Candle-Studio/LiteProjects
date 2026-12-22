@@ -160,7 +160,7 @@ export class SoundManager extends Component {
     }
 
     public playSecondaryCollision(pitchMultiplier = 1): void {
-        this._playPitched(this.secondaryCollision, pitchMultiplier);
+        this._playPitched(this.secondaryCollision, pitchMultiplier, 0.35);
     }
 
     /** 硬币发射 */
@@ -183,26 +183,27 @@ export class SoundManager extends Component {
     }
 
     /** 原調走原來的一次性播放。升調時用 Web Audio 改 playbackRate。 */
-    private _playPitched(clip: AudioClip | null, pitchMultiplier: number): void {
+    private _playPitched(clip: AudioClip | null, pitchMultiplier: number, volumeScale = 1): void {
         if (!clip || !this.audioSource || !this._gate(clip)) return;
         const pitch = Math.min(2.4, Math.max(0.5, pitchMultiplier));
+        const vol = Math.min(1, Math.max(0, volumeScale));
         if (Math.abs(pitch - 1) <= 0.001) {
-            this.audioSource.playOneShot(clip);
+            this.audioSource.playOneShot(clip, vol);
             return;
         }
         const cached = this._cachedPitchBuffer(clip);
         if (cached) {
-            this._startPitched(cached, pitch);
+            this._startPitched(cached, pitch, vol);
             return;
         }
         if (!this._pitchContext()) {
-            this.audioSource.playOneShot(clip);
+            this.audioSource.playOneShot(clip, vol);
             return;
         }
         this._decodeForPitch(clip).then((decoded) => {
             if (!this.isValid) return;
-            if (decoded) this._startPitched(decoded, pitch);
-            else this.audioSource?.playOneShot(clip);
+            if (decoded) this._startPitched(decoded, pitch, vol);
+            else this.audioSource?.playOneShot(clip, vol);
         });
     }
 
@@ -251,7 +252,7 @@ export class SoundManager extends Component {
         return embedded ?? null;
     }
 
-    private _startPitched(buffer: any, pitch: number): void {
+    private _startPitched(buffer: any, pitch: number, volumeScale = 1): void {
         const ctx = this._pitchContext();
         if (!ctx || !this._sfxEnabled) return;
         if (this._pitchVoices >= this.maxPitchedVoices) return;
@@ -259,7 +260,7 @@ export class SoundManager extends Component {
         source.buffer = buffer;
         source.playbackRate.value = pitch;
         const gain = ctx.createGain();
-        gain.gain.value = this.audioSource?.volume ?? 1;
+        gain.gain.value = (this.audioSource?.volume ?? 1) * volumeScale;
         source.connect(gain);
         gain.connect(ctx.destination);
         this._pitchVoices++;

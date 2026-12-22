@@ -1,0 +1,345 @@
+{
+  "name": "CoinDuel — Publish Ladder Content",
+  "nodes": [
+    {
+      "id": "pl-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "coinduel-publish-ladder",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "coinduel-publish-ladder",
+        "responseMode": "responseNode",
+        "options": {
+          "allowedOrigins": "*"
+        }
+      }
+    },
+    {
+      "id": "pl-manual",
+      "name": "Publish from Sheet (manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        260
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "pl-schedule",
+      "name": "Every 15 min (enable after setup)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        440
+      ],
+      "disabled": true,
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pl-sheet",
+      "name": "Sheets: Ladder",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        240,
+        340
+      ],
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "PASTE_GOOGLE_SHEET_ID"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Ladder"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pl-rows",
+      "name": "Rows to Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        340
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Google Sheet rows -> one item for \"Validate Ladder\".\n// Sheet columns: kind | fromStreak | name | aiAccuracy | aiShotPower | aiDelay | turnSeconds | coinsPerColor | key | value | lang\nreturn [{ json: { source: 'sheet', rows: $input.all().map((i) => i.json) } }];"
+      }
+    },
+    {
+      "id": "pl-config",
+      "name": "Repo Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        160
+      ],
+      "parameters": {
+        "mode": "manual",
+        "includeOtherFields": true,
+        "include": "all",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c1",
+              "name": "owner",
+              "value": "Shadow-Candle-Studio",
+              "type": "string"
+            },
+            {
+              "id": "c2",
+              "name": "repo",
+              "value": "LiteProjects",
+              "type": "string"
+            },
+            {
+              "id": "c3",
+              "name": "branch",
+              "value": "main",
+              "type": "string"
+            },
+            {
+              "id": "c4",
+              "name": "webhookSecret",
+              "value": "",
+              "type": "string"
+            },
+            {
+              "id": "c5",
+              "name": "githubToken",
+              "value": "",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pl-validate",
+      "name": "Validate Ladder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// n8n Code node: \"Validate Ladder\"  (mode: Run Once for All Items)\n//\n// Input (one item, after the \"Repo Config\" Set node with \"Include Other Input Fields\"):\n//   - Webhook path : { body: <ladder.json object or JSON string>, headers: {...}, ...repoConfig }\n//   - Sheet path   : { rows: [ {kind:'tier'|'setting'|'string', ...}, ... ], source: 'sheet', ...repoConfig }\n//\n// Output: { ok, statusCode, source, content, contentText, contentBase64, warnings, ... }\n//\n// This is a 1:1 port of CoinDuel2D/assets/Scripts/Ladder/LadderContentSchema.ts\n// (parseLadderContent, schema v2). tools/n8n/test-ladder-content.mjs runs both on\n// the same inputs and fails if they ever disagree — edit them together.\n\nconst input = $input.first().json || {};\n\nconst LADDER_SCHEMA_VERSION = 2;\nconst DEFAULT = {\n  tiers: [\n    { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40 },\n    { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40 },\n    { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45 },\n    { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50 },\n  ],\n  memePool: ['1', '2', '5', '8'],\n  rewards: { pullEveryNWins: 1, milestones: [3, 5, 10, 20] },\n};\nconst LIMITS = {\n  aiAccuracy: [0, 1], aiShotPower: [0.2, 3], aiDelay: [0.15, 5], turnSeconds: [3, 60],\n  coins: [3, 16], colors: [1, 4], memes: [1, 4], walls: [0, 6], mud: [0, 4], passes: [0, 5], maxShots: [10, 200],\n  fromStreak: [0, 9999], pullEveryNWins: [0, 100],\n};\nconst TIER_FIELDS = ['fromStreak', 'name', 'aiAccuracy', 'aiShotPower', 'aiDelay', 'turnSeconds', 'coins', 'colors', 'memes', 'walls', 'mud', 'passes', 'maxShots', 'coinsPerColor'];\nconst MEME_ID = /^[A-Za-z0-9_-]{1,64}$/;\n\nfunction fail(statusCode, error) {\n  return [{ json: { ok: false, statusCode, error, source: input.source || 'webhook' } }];\n}\nfunction parseMaybe(v) {\n  if (v == null) return null;\n  if (typeof v === 'string') { const s = v.trim(); if (!s) return null; try { return JSON.parse(s); } catch (e) { return null; } }\n  return typeof v === 'object' ? v : null;\n}\nfunction num(v, fallback, lim, int) {\n  let n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN);\n  if (!Number.isFinite(n)) return fallback;\n  if (int) n = Math.round(n);\n  return Math.min(lim[1], Math.max(lim[0], n));\n}\nfunction str(v, fallback, max) {\n  if (typeof v !== 'string' && typeof v !== 'number') return fallback;\n  const s = String(v).trim();\n  return s ? s.slice(0, max) : fallback;\n}\nfunction tierOf(raw, base) {\n  const r = raw && typeof raw === 'object' ? raw : {};\n  let coinsRaw = r.coins;\n  if (coinsRaw === undefined || coinsRaw === '') {\n    const cpc = Number(r.coinsPerColor);\n    if (r.coinsPerColor !== undefined && r.coinsPerColor !== '' && Number.isFinite(cpc)) coinsRaw = cpc * 2;\n  }\n  return {\n    fromStreak: num(r.fromStreak, base.fromStreak, LIMITS.fromStreak, true),\n    name: str(r.name, base.name, 24),\n    aiAccuracy: num(r.aiAccuracy, base.aiAccuracy, LIMITS.aiAccuracy),\n    aiShotPower: num(r.aiShotPower, base.aiShotPower, LIMITS.aiShotPower),\n    aiDelay: num(r.aiDelay, base.aiDelay, LIMITS.aiDelay),\n    turnSeconds: num(r.turnSeconds, base.turnSeconds, LIMITS.turnSeconds),\n    coins: num(coinsRaw, base.coins, LIMITS.coins, true),\n    colors: num(r.colors, base.colors, LIMITS.colors, true),\n    memes: num(r.memes, base.memes, LIMITS.memes, true),\n    walls: num(r.walls, base.walls, LIMITS.walls, true),\n    mud: num(r.mud, base.mud, LIMITS.mud, true),\n    passes: num(r.passes, base.passes, LIMITS.passes, true),\n    maxShots: num(r.maxShots, base.maxShots, LIMITS.maxShots, true),\n  };\n}\n\nfunction parseLadderContent(src) {\n  const warnings = [];\n  src = src && typeof src === 'object' && !Array.isArray(src) ? src : {};\n  let tiers;\n  const rawTiers = Array.isArray(src.tiers) ? src.tiers.slice(0, 32) : null;\n  const base0 = tierOf({}, DEFAULT.tiers[0]);\n  if (rawTiers && rawTiers.length) {\n    const keyOf = (r) => { const v = Number(r && r.fromStreak); return Number.isFinite(v) ? v : 0; };\n    const ordered = rawTiers.map((r, i) => ({ r, i })).sort((a, b) => keyOf(a.r) - keyOf(b.r) || a.i - b.i);\n    tiers = [];\n    let prev = base0;\n    for (const o of ordered) { const t = tierOf(o.r, prev); tiers.push(t); prev = t; }\n  } else {\n    tiers = DEFAULT.tiers.map((t) => Object.assign({}, t));\n    tiers[0] = base0;\n    if (src.tiers !== undefined) warnings.push('tiers missing or empty; using built-in tiers');\n  }\n  tiers.sort((a, b) => a.fromStreak - b.fromStreak);\n  if (tiers[0].fromStreak !== 0) { warnings.push('first tier started at streak ' + tiers[0].fromStreak + '; forced to 0'); tiers[0].fromStreak = 0; }\n  const dedup = [];\n  for (const t of tiers) {\n    if (dedup.length && dedup[dedup.length - 1].fromStreak === t.fromStreak) { warnings.push('duplicate tier at streak ' + t.fromStreak + '; later row wins'); dedup[dedup.length - 1] = t; }\n    else dedup.push(t);\n  }\n\n  let memePool = DEFAULT.memePool.slice();\n  if (Array.isArray(src.memePool)) {\n    const cleaned = src.memePool\n      .map((m) => (typeof m === 'number' ? String(m) : typeof m === 'string' ? m.trim() : ''))\n      .filter((m) => MEME_ID.test(m))\n      .filter((m, i, a) => a.indexOf(m) === i)\n      .slice(0, 8);\n    if (cleaned.length) memePool = cleaned;\n    else warnings.push('memePool had no valid ids; using built-in pool');\n  }\n  for (const t of dedup) {\n    if (t.memes > memePool.length) {\n      warnings.push('tier \"' + t.name + '\" wants ' + t.memes + ' memes but memePool has ' + memePool.length + '; capped');\n      t.memes = memePool.length;\n    }\n  }\n\n  const rw = src.rewards && typeof src.rewards === 'object' ? src.rewards : {};\n  let milestones = DEFAULT.rewards.milestones.slice();\n  if (Array.isArray(rw.milestones)) {\n    milestones = rw.milestones.map((m) => {\n      const n = typeof m === 'number' ? m : (typeof m === 'string' && m.trim() !== '' ? Number(m) : NaN);\n      return Number.isFinite(n) && n >= 1 ? Math.min(9999, Math.round(n)) : -1;\n    }).filter((m) => m > 0).filter((m, i, a) => a.indexOf(m) === i).sort((a, b) => a - b).slice(0, 64);\n  }\n\n  const strings = {};\n  if (src.strings && typeof src.strings === 'object' && !Array.isArray(src.strings)) {\n    for (const lang of Object.keys(src.strings).slice(0, 16)) {\n      if (!/^[a-zA-Z]{2}(-[a-zA-Z]{2,4})?$/.test(lang)) { warnings.push('ignored strings for bad language code \"' + lang + '\"'); continue; }\n      const table = src.strings[lang];\n      if (!table || typeof table !== 'object') continue;\n      const out = {};\n      for (const key of Object.keys(table).slice(0, 200)) {\n        if (!/^[a-z0-9_]{1,64}$/.test(key)) continue;\n        const v = table[key];\n        if (typeof v === 'string' && v.trim()) out[key] = v.slice(0, 200);\n      }\n      strings[lang] = out;\n    }\n  }\n  return {\n    data: {\n      schemaVersion: LADDER_SCHEMA_VERSION,\n      revision: str(src.revision, 'n8n', 64),\n      tiers: dedup,\n      memePool,\n      rewards: { pullEveryNWins: num(rw.pullEveryNWins, DEFAULT.rewards.pullEveryNWins, LIMITS.pullEveryNWins, true), milestones },\n      strings,\n    },\n    warnings,\n  };\n}\n\n/** Google Sheet rows -> ladder.json shape. See tools/n8n/LADDER_CONTENT.md for the column layout. */\nfunction rowsToContent(rows) {\n  const out = { tiers: [], rewards: {}, strings: {} };\n  for (const row of rows) {\n    if (!row || typeof row !== 'object') continue;\n    const kind = String(row.kind || '').trim().toLowerCase();\n    if (kind === 'tier') {\n      const t = {};\n      for (const k of TIER_FIELDS) if (row[k] !== undefined && row[k] !== '') t[k] = row[k];\n      out.tiers.push(t);\n    } else if (kind === 'setting') {\n      const key = String(row.key || '').trim();\n      const value = row.value;\n      if (key === 'rewards.pullEveryNWins') out.rewards.pullEveryNWins = value;\n      else if (key === 'rewards.milestones') out.rewards.milestones = String(value).split(/[,\\s]+/).filter(Boolean);\n      else if (key === 'memePool') out.memePool = String(value).split(/[,\\s]+/).filter(Boolean);\n      else if (key === 'revision') out.revision = value;\n    } else if (kind === 'string') {\n      const lang = String(row.lang || '').trim();\n      const key = String(row.key || '').trim();\n      if (!lang || !key) continue;\n      (out.strings[lang] = out.strings[lang] || {})[key] = String(row.value == null ? '' : row.value);\n    }\n  }\n  return out;\n}\n\n// ── auth (webhook path only; sheet runs come from inside n8n) ──\nconst source = Array.isArray(input.rows) ? 'sheet' : 'webhook';\nconst secret = String(input.webhookSecret || '').trim();\nif (source === 'webhook' && secret) {\n  const h = input.headers || {};\n  const b = parseMaybe(input.body) || {};\n  const got = String(h['x-coinduel-secret'] || h['X-Coinduel-Secret'] || b.secret || '');\n  if (got !== secret) return fail(401, 'Unauthorized (bad secret)');\n}\n\n// ── payload ──\nlet raw;\nif (source === 'sheet') {\n  raw = rowsToContent(input.rows);\n  if (!raw.tiers.length) return fail(400, 'Sheet has no rows with kind = tier');\n} else {\n  const body = parseMaybe(input.body) || {};\n  raw = parseMaybe(body.ladderJson) || parseMaybe(body.ladder) || body;\n  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.tiers) || !raw.tiers.length) {\n    return fail(400, 'ladder content needs a non-empty \"tiers\" array (POST the ladder.json object, or { \"ladder\": {...} })');\n  }\n}\nif (!raw.revision) {\n  raw.revision = source + '-' + new Date().toISOString().slice(0, 16).replace('T', ' ');\n}\n\nconst parsed = parseLadderContent(raw);\nconst contentText = JSON.stringify(parsed.data, null, 4) + '\\n';\n\nreturn [{\n  json: {\n    ok: true,\n    statusCode: 200,\n    source,\n    content: parsed.data,\n    contentText,\n    contentBase64: Buffer.from(contentText, 'utf8').toString('base64'),\n    warnings: parsed.warnings,\n    tiers: parsed.data.tiers.length,\n    owner: input.owner,\n    repo: input.repo,\n    branch: input.branch,\n    githubToken: input.githubToken,\n  },\n}];\n"
+      }
+    },
+    {
+      "id": "pl-commit",
+      "name": "Commit Ladder + Manifest",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        160
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// n8n Code node: \"Commit Ladder + Manifest\"  (mode: Run Once for All Items)\n//\n// Input: the ok=true item from \"Validate Ladder\" (publish-ladder-code-node.js).\n// Effect (GitHub Contents API, same PAT setup as coinduel-add-meme):\n//   1. cdn/ladder.json            <- validated content (skipped when unchanged)\n//   2. cdn/manifest.json          <- upsert { filename: \"ladder.json\", kind: \"json\", hash: <new> }, version + 1\n//   3. best-effort jsDelivr purge of both files so players see it on next launch\n//      instead of after jsDelivr's branch cache expires.\n\nconst v = $input.first().json || {};\nif (!v.ok) return [{ json: v }];\n\nlet token = String(v.githubToken || '').trim();\nif (!token) {\n  try { token = String(($vars && $vars.GITHUB_PAT) || '').trim(); } catch (e) {}\n}\nif (!token) {\n  return [{ json: { ok: false, statusCode: 500, source: v.source, error: 'No GitHub token. Repo Config -> githubToken (or $vars.GITHUB_PAT) with Contents Read/Write.' } }];\n}\n\nconst owner = String(v.owner || 'Shadow-Candle-Studio');\nconst repo = String(v.repo || 'LiteProjects');\nconst branch = String(v.branch || 'main');\nconst ladderPath = 'cdn/ladder.json';\nconst manifestPath = 'cdn/manifest.json';\n\nasync function gh(method, path, body) {\n  const opts = {\n    method,\n    url: 'https://api.github.com/repos/' + owner + '/' + repo + path,\n    headers: {\n      Accept: 'application/vnd.github+json',\n      Authorization: 'Bearer ' + token,\n      'X-GitHub-Api-Version': '2022-11-28',\n      'User-Agent': 'CoinDuel-n8n-ladder-pipeline',\n    },\n    json: true,\n  };\n  if (body != null) opts.body = body;\n  try {\n    return await this.helpers.httpRequest(opts);\n  } catch (e) {\n    const status = e.statusCode || e.httpCode || (e.response && e.response.statusCode);\n    if (method === 'GET' && (status === 404 || String(e.message || '').indexOf('404') >= 0)) return null;\n    throw new Error((e.message || String(e)) + ' [' + method + ' ' + path + ']');\n  }\n}\nconst enc = (p) => p.split('/').map(encodeURIComponent).join('/');\nconst decode = (file) => Buffer.from(String(file.content || '').replace(/\\n/g, ''), 'base64').toString('utf8');\n\ntry {\n  // 1. ladder.json — compare parsed JSON (ignoring revision) so scheduled sheet runs don't spam commits.\n  const existing = await gh.call(this, 'GET', '/contents/' + enc(ladderPath) + '?ref=' + encodeURIComponent(branch));\n  let unchanged = false;\n  if (existing && existing.content) {\n    try {\n      const a = JSON.parse(decode(existing)); delete a.revision;\n      const b = Object.assign({}, v.content); delete b.revision;\n      unchanged = JSON.stringify(a) === JSON.stringify(b);\n    } catch (e) { unchanged = false; }\n  }\n  if (unchanged) {\n    return [{ json: { ok: true, statusCode: 200, skipped: true, source: v.source, message: 'ladder.json unchanged; nothing published', warnings: v.warnings } }];\n  }\n\n  const put = { message: 'n8n: publish ladder content (' + v.tiers + ' tiers, ' + v.source + ')', content: v.contentBase64, branch };\n  if (existing && existing.sha) put.sha = existing.sha;\n  const ladderRes = await gh.call(this, 'PUT', '/contents/' + enc(ladderPath), put);\n\n  // 2. manifest: new hash for ladder.json so AssetSyncManager re-downloads it.\n  const hash = 'n8n-ladder-' + Date.now().toString(36);\n  const manFile = await gh.call(this, 'GET', '/contents/' + enc(manifestPath) + '?ref=' + encodeURIComponent(branch));\n  if (!manFile || !manFile.content) throw new Error('cdn/manifest.json not found on ' + owner + '/' + repo + '@' + branch);\n  const manifest = JSON.parse(decode(manFile));\n  if (!Array.isArray(manifest.items)) manifest.items = [];\n  const row = { filename: 'ladder.json', hash, kind: 'json' };\n  const i = manifest.items.findIndex((it) => it && it.filename === 'ladder.json');\n  if (i >= 0) manifest.items[i] = Object.assign({}, manifest.items[i], row);\n  else manifest.items.push(row);\n  manifest.version = Number(manifest.version || 0) + 1;\n  await gh.call(this, 'PUT', '/contents/' + enc(manifestPath), {\n    message: 'n8n: bump CDN manifest for ladder.json (' + hash + ')',\n    content: Buffer.from(JSON.stringify(manifest, null, 2) + '\\n', 'utf8').toString('base64'),\n    branch,\n    sha: manFile.sha,\n  });\n\n  // 3. jsDelivr purge (free, unauthenticated, best-effort).\n  const purged = [];\n  for (const p of [manifestPath, ladderPath]) {\n    try {\n      await this.helpers.httpRequest({ method: 'GET', url: 'https://purge.jsdelivr.net/gh/' + owner + '/' + repo + '@' + branch + '/' + p, json: true });\n      purged.push(p);\n    } catch (e) { /* purge is an optimisation only */ }\n  }\n\n  return [{\n    json: {\n      ok: true,\n      statusCode: 200,\n      source: v.source,\n      tiers: v.tiers,\n      hash,\n      manifestVersion: manifest.version,\n      commit: ladderRes && ladderRes.commit ? String(ladderRes.commit.sha || '').slice(0, 7) : '',\n      purged,\n      warnings: v.warnings,\n      cdnUrl: 'https://cdn.jsdelivr.net/gh/' + owner + '/' + repo + '@' + branch + '/' + ladderPath,\n    },\n  }];\n} catch (e) {\n  return [{ json: { ok: false, statusCode: 502, source: v.source, error: e.message || String(e) } }];\n}\n"
+      }
+    },
+    {
+      "id": "pl-fromwh",
+      "name": "From Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        160
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "w1",
+              "leftValue": "={{ $json.source }}",
+              "rightValue": "webhook",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "pl-respond",
+      "name": "Respond",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        60
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": "={{ $json.statusCode || ($json.ok ? 200 : 500) }}"
+        }
+      }
+    },
+    {
+      "id": "pl-sticky",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        -300
+      ],
+      "parameters": {
+        "width": 720,
+        "height": 260,
+        "content": "## CoinDuel — Publish Ladder Content\nCommits `cdn/ladder.json` + bumps its hash in `cdn/manifest.json`. Players get it on next launch.\n1. **Repo Config** → `githubToken` (PAT, Contents R/W) or set `$vars.GITHUB_PAT`. Optional `webhookSecret`.\n2. **Sheets: Ladder** → Google credential + Sheet ID (tab `Ladder`, layout in tools/n8n/LADDER_CONTENT.md).\n3. Run **Publish from Sheet**, or POST ladder.json to the webhook. Enable the 15-min schedule if wanted.\nUnchanged content is skipped, so the schedule never spams commits."
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Repo Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Publish from Sheet (manual)": {
+      "main": [
+        [
+          {
+            "node": "Sheets: Ladder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 min (enable after setup)": {
+      "main": [
+        [
+          {
+            "node": "Sheets: Ladder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets: Ladder": {
+      "main": [
+        [
+          {
+            "node": "Rows to Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rows to Payload": {
+      "main": [
+        [
+          {
+            "node": "Repo Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Repo Config": {
+      "main": [
+        [
+          {
+            "node": "Validate Ladder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Ladder": {
+      "main": [
+        [
+          {
+            "node": "Commit Ladder + Manifest",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Commit Ladder + Manifest": {
+      "main": [
+        [
+          {
+            "node": "From Webhook?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "From Webhook?": {
+      "main": [
+        [
+          {
+            "node": "Respond",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

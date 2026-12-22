@@ -1,6 +1,7 @@
-import { _decorator, Button, Color, Component, Label, Node, tween, Tween, UIOpacity, UITransform, Vec3 } from 'cc';
+import { _decorator, BlockInputEvents, Button, Color, Component, Graphics, Label, Node, tween, Tween, UIOpacity, UITransform, Vec3 } from 'cc';
 import { I18n } from '../I18n';
 import { UITweens } from './UITweens';
+import { SketchDraw, SKETCH_BLUE, SKETCH_INK, SKETCH_YELLOW } from './SketchDraw';
 const { ccclass, property } = _decorator;
 
 const PERFECT_GOLD = new Color(255, 214, 90, 255);
@@ -11,10 +12,23 @@ const PITY_FILL = new Color(190, 120, 255, 255);
 const SOFT_TEXT = new Color(230, 232, 240, 255);
 const OUTLINE = new Color(20, 22, 30, 230);
 
+/** Match summary stats shown when tapping the Summary button after clearing a level. */
+export interface IWinSummary {
+    shots: number;
+    bankShots: number;
+    rewinds: number;
+    maxCombo: number;
+    durationSec: number;
+    accuracyPct: number;
+    grade: 'S' | 'A' | 'B';
+}
+
 /** Progress shown under the win board. Everything is optional; absent = hidden. */
 export interface IWinPayoff {
     /** Campaign stars earned this clear (1..3). */
     stars?: number;
+    /** Optional detailed round summary for Level Mode. */
+    summary?: IWinSummary | null;
     /** Ladder streak before and after this win. */
     streakFrom?: number;
     streakTo?: number;
@@ -44,6 +58,9 @@ export class UIWin extends Component {
 
     /** Prefab size of the score box (NONE-overflow labels resize to their text). */
     private _scoreBox: { w: number; h: number } | null = null;
+    private _summaryBtn: Node | null = null;
+    private _summaryCard: Node | null = null;
+    private _activeSummary: IWinSummary | null = null;
 
     onLoad() {
         const st = this.score?.node.getComponent(UITransform);
@@ -51,14 +68,113 @@ export class UIWin extends Component {
         // 绑定按钮点击事件
         if (this.btnNext) {
             this.btnNext.on(Button.EventType.CLICK, () => {
+                if (this._summaryCard?.isValid) this._summaryCard.active = false;
                 if (this.onBtnNextClick) this.onBtnNextClick();
             }, this);
         }
         if (this.btnHome) {
             this.btnHome.on(Button.EventType.CLICK, () => {
+                if (this._summaryCard?.isValid) this._summaryCard.active = false;
                 if (this.onBtnHomeClick) this.onBtnHomeClick();
             }, this);
         }
+    }
+
+    /** Clean flat-cartoon "Summary" button on the Level Complete board to inspect round stats. */
+    private _showSummaryButton(host: Node): void {
+        if (!this._summaryBtn?.isValid) {
+            const btn = new Node('SummaryBtn');
+            btn.layer = host.layer;
+            host.addChild(btn);
+            const w = 136;
+            const h = 42;
+            btn.addComponent(UITransform).setContentSize(w, h);
+            btn.angle = -2.2;
+            const g = btn.addComponent(Graphics);
+            SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_BLUE, 401, {
+                paperBase: false,
+                scribbleDensity: 7,
+                inkWidth: 2.6,
+                wobble: 2.2,
+            });
+            const lbl = this._label(btn, 'Lbl', 18, SKETCH_INK);
+            SketchDraw.styleLabel(lbl, true);
+            lbl.string = 'Summary';
+            btn.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+                e.propagationStopped = true;
+                this._toggleSummaryCard(host);
+            }, this);
+            this._summaryBtn = btn;
+        }
+        const bw = host.getComponent(UITransform)?.width ?? 480;
+        const bh = host.getComponent(UITransform)?.height ?? 307;
+        // Park at the top-right shoulder of the board, well clear of the centered "Level Complete!" ribbon.
+        this._summaryBtn.setPosition(bw / 2 - 74, bh / 2 - 34, 0);
+        this._summaryBtn.active = true;
+    }
+
+    private _toggleSummaryCard(host: Node): void {
+        const s = this._activeSummary;
+        if (!s) return;
+        if (this._summaryCard?.isValid && this._summaryCard.active) {
+            this._summaryCard.active = false;
+            return;
+        }
+        if (!this._summaryCard?.isValid) {
+            const card = new Node('LevelSummaryCard');
+            card.layer = host.layer;
+            host.addChild(card);
+            const w = 360;
+            const h = 248;
+            card.addComponent(UITransform).setContentSize(w, h);
+            card.addComponent(BlockInputEvents);
+            card.setPosition(0, 26, 0);
+            card.angle = 1.4;
+            const g = card.addComponent(Graphics);
+            SketchDraw.box(g, -w / 2, -h / 2, w, h, SKETCH_YELLOW, 402, {
+                paperBase: true,
+                scribbleDensity: 14,
+                inkWidth: 3.0,
+                wobble: 3.0,
+            });
+
+            const title = this._label(card, 'Title', 22, SKETCH_INK);
+            SketchDraw.styleLabel(title, true);
+            title.node.setPosition(0, h / 2 - 28, 0);
+            title.string = 'LEVEL SUMMARY';
+
+            const body = this._label(card, 'Body', 18, SKETCH_INK);
+            SketchDraw.styleLabel(body, true);
+            body.node.getComponent(UITransform)?.setContentSize(w - 36, 150);
+            body.node.setPosition(0, -4, 0);
+            body.overflow = Label.Overflow.SHRINK;
+            body.enableWrapText = true;
+            body.lineHeight = 28;
+
+            const closeLbl = this._label(card, 'CloseHint', 14, new Color(92, 82, 72, 230));
+            SketchDraw.styleLabel(closeLbl, true);
+            closeLbl.node.setPosition(0, -h / 2 + 22, 0);
+            closeLbl.string = 'Tap card to close';
+
+            card.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+                e.propagationStopped = true;
+                card.active = false;
+            }, this);
+            this._summaryCard = card;
+        }
+
+        const bodyLbl = this._summaryCard.getChildByName('Body')?.getComponent(Label);
+        if (bodyLbl) {
+            bodyLbl.string =
+                `Rank Grade:  ${s.grade}\n` +
+                `Shots Fired:  ${s.shots}   (${s.accuracyPct}% clean)\n` +
+                `Bank Shots:  ${s.bankShots}   ·   Max Combo:  ×${Math.max(1, s.maxCombo)}\n` +
+                `Rewinds:  ${s.rewinds}   ·   Time:  ${s.durationSec}s`;
+        }
+        this._summaryCard.setPosition(0, 0, 0);
+        this._summaryCard.setSiblingIndex(host.children.length - 1);
+        this._summaryCard.active = true;
+        UITweens.punch(this._summaryCard, 1.05, 0.14);
     }
 
     public show(
@@ -125,6 +241,9 @@ export class UIWin extends Component {
 
     private _resetPayoff(): void {
         this.unscheduleAllCallbacks();
+        this._activeSummary = null;
+        if (this._summaryBtn?.isValid) this._summaryBtn.active = false;
+        if (this._summaryCard?.isValid) this._summaryCard.active = false;
         const board = this.node.getChildByName('Board') ?? this.node;
         const root = board.getChildByName('WinPayoff');
         if (!root) return;
@@ -165,6 +284,10 @@ export class UIWin extends Component {
         const root = this._payoffRoot(board);
         if (typeof payoff.stars === 'number' && payoff.stars > 0) {
             this._showStars(root, Math.min(3, payoff.stars));
+        }
+        if (payoff.summary) {
+            this._activeSummary = payoff.summary;
+            this._showSummaryButton(board ?? this.node);
         }
         if (typeof payoff.banked === 'number' && payoff.banked > 0) {
             // Banked: celebrate the cash-out instead of rolling a streak that is now 0.
