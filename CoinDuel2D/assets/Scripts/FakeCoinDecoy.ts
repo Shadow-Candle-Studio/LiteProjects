@@ -1,4 +1,4 @@
-import { _decorator, CircleCollider2D, Color, Component, Graphics, Node, RigidBody2D, tween, UIOpacity, UITransform, Vec3 } from 'cc';
+import { _decorator, CircleCollider2D, Color, Component, Graphics, Node, RigidBody2D, tween, UITransform, Vec3 } from 'cc';
 
 const { ccclass, property } = _decorator;
 
@@ -53,13 +53,13 @@ export class FakeCoinDecoy extends Component {
             gfx.fillColor = colors[i % colors.length];
             gfx.rect(-4, -4, 8, 8);
             gfx.fill();
-            const opacity = bit.addComponent(UIOpacity);
             const ang = (i / 12) * Math.PI * 2;
             const dest = new Vec3(x + Math.cos(ang) * 70, y + Math.sin(ang) * 70, 0);
-            tween(bit).to(0.35, { position: dest }, { easing: 'quadOut' }).start();
-            tween(opacity).to(0.35, { opacity: 0 }).call(() => {
-                if (bit.isValid) bit.destroy();
-            }).start();
+            // Graphics ignores UIOpacity, so the bits popped out at full colour; shrink them away instead.
+            tween(bit)
+                .to(0.35, { position: dest, scale: new Vec3(0.1, 0.1, 1) }, { easing: 'quadOut' })
+                .call(() => { if (bit.isValid) bit.destroy(); })
+                .start();
         }
     }
 }

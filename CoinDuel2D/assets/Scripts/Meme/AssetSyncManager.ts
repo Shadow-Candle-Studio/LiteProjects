@@ -183,6 +183,8 @@ export class AssetSyncManager extends Component {
             this._running = true;
             this._log('sync start:', this.manifestUrl);
             NetworkManager.HttpGet(this.manifestUrl, (code, body) => {
+                // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+                if (!this.isValid) return;
                 if (code !== 200 || !body) {
                     console.warn('[AssetSync] manifest 請求失敗:', code, this.manifestUrl);
                     this._finish('network', done);
@@ -236,6 +238,7 @@ export class AssetSyncManager extends Component {
         if (ctrl && cfg.canshot === false) {
             ctrl.allowedOperation = false;
             ctrl.showIndicator(false);
+            ctrl.openingLocked = true;
         }
         const extras = [
             ...(cfg.behaviors ?? []).slice(1),
@@ -271,6 +274,8 @@ export class AssetSyncManager extends Component {
             hitted: skin.hitted ?? preset?.hitted,
         };
         this._loadTextureSet(refs, (pack) => {
+            // The coin can be gone by the time art arrives (Retry / next level mid-download).
+            if (!coin?.isValid) { done?.(); return; }
             const ctrl = coin.getComponent(CoinController);
             if (!ctrl?.isValid) {
                 // 無 CoinController 時直接套到 Sprite
@@ -354,6 +359,8 @@ export class AssetSyncManager extends Component {
      * 之後 showIdle / showAim / showShot / showHit 會自動換圖。
      */
     public applyMemeToCoin(coin: Node, memeId: string, done?: () => void): void {
+        // Queued coins are replayed once meme data lands; a level restart may have destroyed them.
+        if (!coin?.isValid) { done?.(); return; }
         const ctrl = coin.getComponent(CoinController);
         if (!ctrl) {
             done?.();
@@ -517,6 +524,8 @@ export class AssetSyncManager extends Component {
             return;
         }
         NetworkManager.HttpGet(url, (code, body) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             if (code !== 200 || !body) {
                 console.warn('[AssetSync] 下載失敗:', item.filename, code);
                 done(false);
@@ -533,6 +542,8 @@ export class AssetSyncManager extends Component {
         done: (ok: boolean) => void,
     ): void {
         NetworkManager.HttpGetBinary(url, (code, bytes) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             if (code !== 200 || !bytes) {
                 console.warn('[AssetSync] 下載失敗:', item.filename, code);
                 done(false);
@@ -541,6 +552,8 @@ export class AssetSyncManager extends Component {
             const cachePath = this._cachePath(item.filename);
             this._log('[bytes]', item.filename, bytes.byteLength + 'B →', cachePath);
             StorageManager.writeBinaryFile(cachePath, bytes, (saved) => {
+                // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+                if (!this.isValid) return;
                 if (!saved) {
                     console.warn('[AssetSync] 寫入快取失敗:', item.filename);
                     done(false);
@@ -626,6 +639,8 @@ export class AssetSyncManager extends Component {
             return;
         }
         StorageManager.readJsonFile(this._cachePath(item.filename), (err, data) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             if (!err && data) {
                 const entries = this._ingestPayload(item, data);
                 this._recordFileEntries(item.filename, entries);
@@ -738,6 +753,8 @@ export class AssetSyncManager extends Component {
      */
     private _hydrateFromDisk(done: () => void): void {
         StorageManager.readJsonFile(this._cachePath(CACHE_INDEX), (err, data) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             const index = (!err && data) ? data as unknown as CacheIndex : null;
             const items = index && Array.isArray(index.items) ? index.items : [];
             this._cacheVersion = index && typeof index.version === 'number' ? index.version : 0;
@@ -807,6 +824,8 @@ export class AssetSyncManager extends Component {
      */
     private _reconcileCache(keep: Set<string>, done: (removed: number) => void): void {
         StorageManager.listCacheFiles((files) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             this._log('reconcile: local files =', files.length, ', manifest keep =', keep.size);
             let removed = 0;
             for (const raw of files) {
@@ -892,6 +911,8 @@ export class AssetSyncManager extends Component {
 
         const cachePath = this._cachePath(rel);
         StorageManager.readBinaryFile(cachePath, (err, bytes) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             if (err || !bytes) {
                 this._fetchTextureRemote(urlOrPath, done);
                 return;
@@ -946,6 +967,8 @@ export class AssetSyncManager extends Component {
 
         const cachePath = this._cachePath(rel);
         StorageManager.readBinaryFile(cachePath, (err, bytes) => {
+            // Destroyed while I/O was in flight (scene switch): Cocos has nulled our fields.
+            if (!this.isValid) return;
             if (err || !bytes) {
                 this._fetchAudioRemote(urlOrPath, done);
                 return;

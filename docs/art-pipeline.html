@@ -1,0 +1,1979 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CoinDuel · 美术管线</title>
+<meta name="description" content="CoinDuel 2D 美术任务审核与图片上传工作台">
+<style>
+  /* ---------------- Base ---------------- */
+  :root {
+    --bg: #0a0e14;
+    --panel: #121a26;
+    --panel-2: #172131;
+    --panel-3: #1b2637;
+    --border: #243244;
+    --border-strong: #354862;
+    --text: #e8eef7;
+    --text-dim: #9aabc0;
+    --text-faint: #6f8199;
+    --gold: #f2c14e;
+    --gold-2: #ffd979;
+    --gold-ink: #241a04;
+    --green: #3fb950;
+    --amber: #e3b341;
+    --red: #f85149;
+    --blue: #63b3ff;
+    --radius: 14px;
+    --shadow: 0 20px 60px rgba(0, 0, 0, .45);
+    --font: system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, "Liberation Mono", monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    color: var(--text);
+    background:
+      radial-gradient(900px 520px at 10% -12%, rgba(242, 193, 78, .13), transparent 62%),
+      radial-gradient(820px 620px at 112% 112%, rgba(80, 130, 255, .10), transparent 60%),
+      var(--bg);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  body.modal-open { overflow: hidden; }
+  [hidden] { display: none !important; }
+  .visually-hidden {
+    position: absolute !important;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
+  }
+  button, input, select { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--blue); }
+  :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+  ::selection { background: rgba(242, 193, 78, .28); }
+
+  /* ---------------- Shared brand ---------------- */
+  .brand { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .coin-mark {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    flex: none;
+    border-radius: 50%;
+    background: radial-gradient(circle at 34% 28%, #ffe9a6, #f2c14e 42%, #a97c13 100%);
+    border: 1px solid rgba(255, 233, 166, .7);
+    box-shadow: 0 0 0 3px rgba(242, 193, 78, .10), inset 0 -2px 5px rgba(84, 55, 0, .45);
+    color: var(--gold-ink);
+    font-weight: 800;
+    font-size: 15px;
+    line-height: 1;
+    letter-spacing: 0;
+  }
+  .brand-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.2; }
+  .brand-text strong { font-size: 15px; letter-spacing: .02em; }
+  .brand-text span { font-size: 11px; color: var(--text-faint); letter-spacing: .06em; white-space: nowrap; }
+  .brand-btn {
+    padding: 4px 8px 4px 4px;
+    margin-left: -4px;
+    border: 0;
+    border-radius: 10px;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    transition: background .15s ease;
+  }
+  .brand-btn:hover { background: rgba(255, 255, 255, .04); }
+
+  /* ---------------- Buttons ---------------- */
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-size: 13.5px;
+    font-weight: 600;
+    background: transparent;
+    color: var(--text);
+    transition: background .16s ease, border-color .16s ease, color .16s ease, filter .16s ease, transform .12s ease;
+    white-space: nowrap;
+  }
+  .btn:active { transform: translateY(1px); }
+  .btn-primary {
+    background: linear-gradient(180deg, var(--gold-2), var(--gold));
+    color: var(--gold-ink);
+    box-shadow: 0 8px 22px rgba(242, 193, 78, .18), inset 0 1px 0 rgba(255, 255, 255, .45);
+  }
+  .btn-primary:hover { filter: brightness(1.05); }
+  .btn-primary:disabled { opacity: .55; cursor: wait; filter: saturate(.5); transform: none; }
+  .btn-ghost { border-color: var(--border-strong); color: var(--text-dim); }
+  .btn-ghost:hover { background: rgba(255, 255, 255, .04); color: var(--text); }
+  .btn-block { width: 100%; padding: 12px 16px; }
+  .btn-small { padding: 7px 11px; font-size: 12.5px; border-radius: 9px; gap: 6px; }
+  .btn-upload {
+    background: rgba(242, 193, 78, .06);
+    border-color: rgba(242, 193, 78, .42);
+    color: var(--gold-2);
+  }
+  .btn-upload:hover { background: rgba(242, 193, 78, .14); border-color: rgba(242, 193, 78, .7); }
+
+  /* ---------------- Login ---------------- */
+  .login-view {
+    min-height: 100vh;
+    display: grid;
+    place-items: center;
+    padding: 40px 20px 72px;
+    position: relative;
+    overflow: hidden;
+  }
+  .login-view::before {
+    content: "";
+    position: absolute;
+    width: 560px;
+    height: 560px;
+    top: -260px;
+    right: -180px;
+    border-radius: 50%;
+    background: radial-gradient(circle, rgba(242, 193, 78, .10), transparent 68%);
+    pointer-events: none;
+  }
+  .login-view::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(255, 255, 255, .022) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(255, 255, 255, .022) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, .55), transparent 72%);
+    pointer-events: none;
+  }
+  .login-card {
+    position: relative;
+    z-index: 1;
+    width: min(400px, 100%);
+    padding: 30px 30px 26px;
+    border-radius: 20px;
+    background: linear-gradient(180deg, #141d2b, #0e1520);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow), 0 0 0 1px rgba(255, 255, 255, .02) inset;
+    animation: card-in .4s cubic-bezier(.2, .8, .3, 1) both;
+  }
+  .login-card::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 18%;
+    right: 18%;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(255, 217, 121, .65), transparent);
+  }
+  @keyframes card-in {
+    from { opacity: 0; transform: translateY(14px) scale(.985); }
+    to { opacity: 1; transform: none; }
+  }
+  .login-card.is-shaking { animation: shake .32s ease; }
+  @keyframes shake {
+    20% { transform: translateX(-6px); }
+    45% { transform: translateX(5px); }
+    70% { transform: translateX(-3px); }
+    90% { transform: translateX(2px); }
+  }
+  .login-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
+  .login-brand .coin-mark { width: 40px; height: 40px; font-size: 18px; }
+  .login-brand strong { display: block; font-size: 17px; letter-spacing: .02em; }
+  .login-brand span { font-size: 11.5px; color: var(--text-faint); letter-spacing: .08em; }
+  .login-card h1 { margin: 0 0 4px; font-size: 21px; letter-spacing: .01em; }
+  .login-sub { margin: 0 0 22px; font-size: 13px; color: var(--text-dim); }
+
+  .field { display: block; margin-bottom: 15px; }
+  .field > span { display: block; margin-bottom: 7px; font-size: 12px; font-weight: 600; color: var(--text-dim); letter-spacing: .03em; }
+  .field input {
+    width: 100%;
+    height: 44px;
+    padding: 0 12px;
+    background: #0b121c;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 14px;
+    transition: border-color .16s ease, box-shadow .16s ease, background .16s ease;
+  }
+  .field input::placeholder { color: #56677e; }
+  .field input:focus {
+    outline: none;
+    border-color: rgba(242, 193, 78, .75);
+    box-shadow: 0 0 0 3px rgba(242, 193, 78, .12);
+    background: #0d1520;
+  }
+  .pwd-wrap { position: relative; }
+  .pwd-wrap input { padding-right: 62px; }
+  .pwd-toggle {
+    position: absolute;
+    top: 50%;
+    right: 5px;
+    transform: translateY(-50%);
+    border: 0;
+    border-radius: 8px;
+    padding: 6px 9px;
+    background: transparent;
+    color: var(--text-faint);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .pwd-toggle:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
+  .login-error {
+    margin: -2px 0 12px;
+    padding: 9px 11px;
+    border-radius: 9px;
+    background: rgba(248, 81, 73, .10);
+    border: 1px solid rgba(248, 81, 73, .30);
+    color: #ff9b95;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  .login-card .btn-primary { margin-top: 4px; }
+  .demo-hint {
+    margin-top: 20px;
+    padding: 12px 13px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, .015);
+  }
+  .demo-hint__title { font-size: 11px; color: var(--text-faint); letter-spacing: .08em; text-transform: uppercase; margin-bottom: 8px; }
+  .demo-account {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 9px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-dim);
+    font-family: var(--mono);
+    font-size: 12px;
+    text-align: left;
+  }
+  .demo-account:hover { background: rgba(242, 193, 78, .08); color: var(--gold-2); }
+  .demo-account span {
+    font-family: var(--font);
+    font-size: 10.5px;
+    color: var(--text-faint);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 8px;
+    flex: none;
+  }
+  .login-foot {
+    position: absolute;
+    bottom: 22px;
+    left: 0;
+    right: 0;
+    z-index: 1;
+    text-align: center;
+    color: #51627a;
+    font-size: 11px;
+    letter-spacing: .05em;
+  }
+
+  /* ---------------- Module selection ---------------- */
+  .module-view { min-height: calc(100vh - 64px); padding: 64px 24px 72px; }
+  .module-inner { width: min(960px, 100%); margin: 0 auto; }
+  .module-head { text-align: center; margin-bottom: 34px; }
+  .module-eyebrow {
+    display: inline-block;
+    margin-bottom: 13px;
+    color: var(--gold);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .2em;
+    opacity: .82;
+  }
+  .module-head h1 { margin: 0 0 9px; font-size: 30px; letter-spacing: .01em; }
+  .module-head h1:focus { outline: none; }
+  .module-head p { margin: 0; color: var(--text-dim); font-size: 13.5px; line-height: 1.6; }
+
+  .module-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+  .module-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 236px;
+    padding: 26px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    background: linear-gradient(180deg, rgba(23, 33, 49, .85), rgba(15, 22, 33, .96));
+    color: inherit;
+    text-decoration: none;
+    transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease;
+  }
+  .module-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: radial-gradient(360px 190px at 18% 0%, rgba(242, 193, 78, .14), transparent 70%);
+    opacity: 0;
+    transition: opacity .2s ease;
+    pointer-events: none;
+  }
+  .module-card:hover {
+    transform: translateY(-3px);
+    border-color: rgba(242, 193, 78, .45);
+    box-shadow: 0 20px 44px rgba(0, 0, 0, .36);
+  }
+  .module-card:hover::before,
+  .module-card--accent::before { opacity: 1; }
+  .module-card--accent {
+    border-color: rgba(242, 193, 78, .30);
+    background: linear-gradient(180deg, rgba(242, 193, 78, .07), rgba(23, 33, 49, .82) 54%, rgba(15, 22, 33, .96));
+  }
+  .module-icon {
+    display: grid;
+    place-items: center;
+    width: 52px;
+    height: 52px;
+    border-radius: 14px;
+    border: 1px solid rgba(242, 193, 78, .25);
+    background: rgba(242, 193, 78, .10);
+    color: var(--gold-2);
+    position: relative;
+    z-index: 1;
+  }
+  .module-card h2 { position: relative; z-index: 1; margin: 4px 0 0; font-size: 19px; letter-spacing: .01em; }
+  .module-card p { position: relative; z-index: 1; margin: 0; color: var(--text-dim); font-size: 13px; line-height: 1.65; max-width: 34ch; }
+  .module-card-foot {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: auto;
+    padding-top: 12px;
+  }
+  .module-cta { display: inline-flex; align-items: center; gap: 6px; color: var(--gold-2); font-size: 12.5px; font-weight: 600; }
+  .module-tag {
+    flex: none;
+    padding: 2px 8px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 999px;
+    color: var(--text-faint);
+    font-size: 10.5px;
+  }
+
+  /* ---------------- App shell ---------------- */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    height: 64px;
+    padding: 0 24px;
+    background: rgba(10, 14, 20, .82);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-bottom: 1px solid rgba(36, 50, 68, .85);
+  }
+  .topbar-right { display: flex; align-items: center; gap: 10px; min-width: 0; }
+  .user-chip {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 5px 12px 5px 5px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .025);
+    min-width: 0;
+  }
+  .avatar {
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    flex: none;
+    border-radius: 50%;
+    background: linear-gradient(145deg, rgba(242, 193, 78, .28), rgba(242, 193, 78, .10));
+    border: 1px solid rgba(242, 193, 78, .45);
+    color: var(--gold-2);
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .user-meta { display: flex; flex-direction: column; line-height: 1.2; min-width: 0; }
+  .user-meta strong { font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .user-meta span { font-size: 10.5px; color: var(--text-faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    width: 36px;
+    height: 36px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: transparent;
+    color: var(--text-faint);
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+  }
+  .icon-btn:hover { background: rgba(255, 255, 255, .05); border-color: var(--border); color: var(--text); }
+
+  .container { width: min(1280px, 100%); margin: 0 auto; padding: 28px 24px 48px; }
+  .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .page-head h1 { margin: 0 0 3px; font-size: 23px; letter-spacing: .01em; }
+  .page-head h1:focus { outline: none; }
+  .page-head p { margin: 0; font-size: 12.5px; color: var(--text-faint); }
+  .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin: 0 0 9px -7px;
+    padding: 4px 9px 4px 7px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-faint);
+    font-size: 12px;
+    font-weight: 600;
+    transition: background .15s ease, color .15s ease;
+  }
+  .back-link:hover { background: rgba(255, 255, 255, .05); color: var(--text); }
+
+  /* ---------------- Panel & toolbar ---------------- */
+  .panel {
+    background: linear-gradient(180deg, rgba(23, 33, 49, .72), rgba(18, 26, 38, .92));
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, .28);
+    overflow: hidden;
+  }
+  .toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-bottom: 1px solid rgba(36, 50, 68, .75);
+    background: rgba(255, 255, 255, .012);
+  }
+  .filters { display: flex; gap: 6px; flex-wrap: wrap; }
+  .filter-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 6px 12px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-weight: 600;
+    transition: background .15s ease, color .15s ease, border-color .15s ease;
+  }
+  .filter-pill:hover { background: rgba(255, 255, 255, .04); color: var(--text); }
+  .filter-pill.is-active {
+    background: rgba(242, 193, 78, .12);
+    border-color: rgba(242, 193, 78, .34);
+    color: var(--gold-2);
+  }
+  .pill-count {
+    min-width: 18px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, .07);
+    color: inherit;
+    font-size: 10.5px;
+    font-weight: 700;
+    text-align: center;
+    line-height: 1.5;
+  }
+  .filter-pill.is-active .pill-count { background: rgba(242, 193, 78, .18); }
+  .toolbar-meta { font-size: 11.5px; color: var(--text-faint); letter-spacing: .02em; }
+
+  /* ---------------- Table ---------------- */
+  .table-wrap {
+    max-height: clamp(340px, calc(100vh - 300px), 720px);
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .table-wrap::-webkit-scrollbar { width: 10px; height: 10px; }
+  .table-wrap::-webkit-scrollbar-track { background: transparent; }
+  .table-wrap::-webkit-scrollbar-thumb {
+    background: #2a3a4f;
+    border-radius: 10px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
+  .table-wrap::-webkit-scrollbar-thumb:hover { background: #3c5270; background-clip: padding-box; }
+  .table-wrap { scrollbar-width: thin; scrollbar-color: #2a3a4f transparent; }
+
+  .task-table {
+    width: 100%;
+    min-width: 900px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 13.5px;
+  }
+  .task-table th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    padding: 11px 16px;
+    background: #141d2a;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-faint);
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: .1em;
+    text-transform: uppercase;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .task-table td {
+    padding: 14px 16px;
+    border-bottom: 1px solid rgba(36, 50, 68, .55);
+    vertical-align: middle;
+  }
+  .task-table tbody tr:last-child td { border-bottom: 0; }
+  .task-table tbody tr { transition: background .13s ease; }
+  .task-table tbody tr:hover { background: rgba(255, 255, 255, .022); }
+  .col-asset { width: 210px; }
+  .col-prompt { width: auto; }
+  .col-ref { width: 140px; }
+  .col-status { width: 116px; }
+  .col-actions { width: 172px; }
+
+  .asset-id {
+    font-family: var(--mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #dbe6f4;
+    word-break: break-all;
+    line-height: 1.35;
+  }
+  .asset-sub { margin-top: 3px; font-size: 10.5px; color: var(--text-faint); white-space: nowrap; }
+
+  .cell-prompt { max-width: 520px; }
+  .prompt {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    color: #c2d0e2;
+    font-size: 12.5px;
+    line-height: 1.55;
+    word-break: break-word;
+    cursor: default;
+  }
+
+  .ref-thumb-btn {
+    display: block;
+    padding: 0;
+    border: 0;
+    border-radius: 9px;
+    background: transparent;
+    line-height: 0;
+    transition: transform .15s ease;
+  }
+  .ref-thumb {
+    display: block;
+    width: 104px;
+    height: 58px;
+    object-fit: cover;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: #0b121c;
+    transition: border-color .15s ease, box-shadow .15s ease;
+  }
+  .ref-thumb-btn:hover { transform: translateY(-1px); }
+  .ref-thumb-btn:hover .ref-thumb {
+    border-color: rgba(242, 193, 78, .65);
+    box-shadow: 0 6px 16px rgba(0, 0, 0, .35);
+  }
+
+  .status {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .status i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+  .status--pending { color: var(--amber); background: rgba(227, 179, 65, .10); border-color: rgba(227, 179, 65, .28); }
+  .status--processing { color: var(--blue); background: rgba(99, 179, 255, .10); border-color: rgba(99, 179, 255, .28); }
+  .status--approved { color: var(--green); background: rgba(63, 185, 80, .10); border-color: rgba(63, 185, 80, .28); }
+  .status--rejected { color: var(--red); background: rgba(248, 81, 73, .10); border-color: rgba(248, 81, 73, .28); }
+
+  .row-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .uploaded-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border: 0;
+    border-radius: 6px;
+    background: rgba(63, 185, 80, .10);
+    color: var(--green);
+    font-size: 10.5px;
+    font-weight: 600;
+  }
+  .uploaded-badge:hover { background: rgba(63, 185, 80, .18); }
+  .cell-muted { color: #4d5e74; }
+
+  .empty-state {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    padding: 64px 20px;
+    color: var(--text-faint);
+    font-size: 13px;
+    text-align: center;
+  }
+  .empty-state .coin-mark { width: 40px; height: 40px; opacity: .45; font-size: 17px; }
+
+  /* ---------------- Pagination ---------------- */
+  .pagination {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    padding: 12px 16px;
+    border-top: 1px solid rgba(36, 50, 68, .75);
+    background: rgba(255, 255, 255, .012);
+  }
+  .pagination-info { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--text-faint); }
+  .page-size { display: inline-flex; align-items: center; gap: 6px; }
+  .page-size select {
+    height: 30px;
+    padding: 0 26px 0 9px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: #0e1622 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%239aabc0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 9px center;
+    color: var(--text-dim);
+    font-size: 12px;
+    appearance: none;
+    -webkit-appearance: none;
+    cursor: pointer;
+  }
+  .page-size select:focus { outline: none; border-color: rgba(242, 193, 78, .6); }
+  .pager { display: flex; align-items: center; gap: 3px; }
+  .page-btn {
+    min-width: 30px;
+    height: 30px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-dim);
+    font-size: 12.5px;
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background .14s ease, color .14s ease, border-color .14s ease;
+  }
+  .page-btn:hover:not(:disabled):not(.is-current) { background: rgba(255, 255, 255, .05); color: var(--text); }
+  .page-btn.is-current { background: var(--gold); border-color: var(--gold); color: var(--gold-ink); }
+  .page-btn:disabled { opacity: .3; cursor: default; }
+  .page-btn[data-page="prev"], .page-btn[data-page="next"] { font-size: 16px; padding-bottom: 2px; }
+  .page-ellipsis { padding: 0 3px; color: var(--text-faint); font-size: 12px; }
+
+  /* ---------------- Modals ---------------- */
+  .modal { position: fixed; inset: 0; z-index: 80; display: grid; place-items: center; padding: 24px; }
+  .modal-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(4, 7, 11, .74);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    animation: fade-in .18s ease both;
+  }
+  @keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+
+  .lightbox-card {
+    position: relative;
+    z-index: 1;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-width: min(1000px, 92vw);
+    max-height: 92vh;
+    animation: pop-in .2s cubic-bezier(.2, .8, .3, 1) both;
+  }
+  .lightbox-card img {
+    max-width: 100%;
+    max-height: 78vh;
+    border-radius: 12px;
+    border: 1px solid var(--border-strong);
+    background: #0b121c;
+    object-fit: contain;
+  }
+  .lightbox-card figcaption { color: var(--text-dim); font-size: 12.5px; text-align: center; font-family: var(--mono); word-break: break-all; }
+  .lightbox-x {
+    position: absolute;
+    top: -14px;
+    right: -14px;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid var(--border-strong);
+    background: #1a2434;
+    color: var(--text-dim);
+    font-size: 20px;
+    line-height: 1;
+    display: grid;
+    place-items: center;
+    box-shadow: var(--shadow);
+  }
+  .lightbox-x:hover { color: var(--text); border-color: var(--gold); }
+
+  .modal-card {
+    position: relative;
+    z-index: 1;
+    width: min(460px, 100%);
+    padding: 20px;
+    border-radius: 18px;
+    background: linear-gradient(180deg, #141d2a, #0f1621);
+    border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
+    animation: pop-in .2s cubic-bezier(.2, .8, .3, 1) both;
+  }
+  @keyframes pop-in { from { opacity: 0; transform: translateY(10px) scale(.985); } to { opacity: 1; transform: none; } }
+  .modal-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .modal-head h2 { margin: 0; font-size: 16px; }
+  .modal-x {
+    border: 0;
+    border-radius: 8px;
+    padding: 2px 8px 4px;
+    background: transparent;
+    color: var(--text-faint);
+    font-size: 22px;
+    line-height: 1;
+  }
+  .modal-x:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
+  .modal-sub { margin: 5px 0 14px; font-size: 12px; color: var(--text-dim); font-family: var(--mono); word-break: break-all; }
+  .upload-preview {
+    position: relative;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 16 / 9;
+    overflow: hidden;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background:
+      linear-gradient(45deg, #0b121c 25%, transparent 25%, transparent 75%, #0b121c 75%) 0 0 / 18px 18px,
+      linear-gradient(45deg, #0b121c 25%, transparent 25%, transparent 75%, #0b121c 75%) 9px 9px / 18px 18px,
+      #0e1621;
+  }
+  .upload-preview img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .upload-progress {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    height: 4px;
+    background: rgba(255, 255, 255, .08);
+    opacity: 0;
+    transition: opacity .18s ease;
+    overflow: hidden;
+  }
+  .upload-progress.is-active { opacity: 1; }
+  .upload-progress span {
+    display: block;
+    width: 42%;
+    height: 100%;
+    background: linear-gradient(90deg, var(--gold), var(--gold-2));
+    animation: indeterminate 1s ease-in-out infinite;
+  }
+  @keyframes indeterminate {
+    from { transform: translateX(-110%); }
+    to { transform: translateX(340%); }
+  }
+  .upload-meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 11px; color: var(--text-faint); font-family: var(--mono); }
+  .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+
+  /* ---------------- Toasts ---------------- */
+  .toast-host {
+    position: fixed;
+    left: 50%;
+    bottom: 26px;
+    z-index: 120;
+    transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    pointer-events: none;
+    width: max-content;
+    max-width: 92vw;
+  }
+  .toast {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 10px 15px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: #161f2d;
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.4;
+    box-shadow: 0 14px 36px rgba(0, 0, 0, .45);
+    animation: toast-in .2s ease-out both;
+    max-width: 100%;
+  }
+  .toast::before { content: ""; width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--amber); }
+  .toast--success::before { background: var(--green); }
+  .toast--error::before { background: var(--red); }
+  .toast.is-leaving { animation: toast-out .18s ease-in forwards; }
+  @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes toast-out { to { opacity: 0; transform: translateY(6px); } }
+
+  /* ---------------- Responsive ---------------- */
+  @media (max-width: 720px) {
+    .topbar { padding: 0 14px; }
+    .container { padding: 20px 14px 34px; }
+    .brand-text span { display: none; }
+    .page-head h1 { font-size: 20px; }
+    .toolbar { padding: 10px 12px; }
+    .pagination { padding: 10px 12px; }
+    .user-meta { display: none; }
+    .user-chip { padding: 4px; }
+    .login-card { padding: 26px 20px 22px; }
+    .lightbox-x { top: -8px; right: -4px; }
+    .module-view { padding: 40px 16px 52px; min-height: calc(100vh - 64px); }
+    .module-head { margin-bottom: 24px; }
+    .module-head h1 { font-size: 24px; }
+    .module-grid { grid-template-columns: 1fr; }
+    .module-card { min-height: 0; padding: 22px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ======================= 登录 ======================= -->
+<section id="loginView" class="login-view" aria-label="登录">
+  <form id="loginForm" class="login-card" autocomplete="on" novalidate>
+    <div class="login-brand">
+      <span class="coin-mark" aria-hidden="true">C</span>
+      <div>
+        <strong>CoinDuel</strong>
+        <span>美术管线 · ART PIPELINE</span>
+      </div>
+    </div>
+    <h1>登录工作台</h1>
+    <p class="login-sub">使用你的团队账号继续</p>
+
+    <label class="field">
+      <span>用户名</span>
+      <input id="loginUser" name="username" type="text" autocomplete="username" placeholder="例如 artist" spellcheck="false" required>
+    </label>
+
+    <label class="field">
+      <span>密码</span>
+      <div class="pwd-wrap">
+        <input id="loginPass" name="password" type="password" autocomplete="current-password" placeholder="请输入密码" required>
+        <button id="togglePwd" class="pwd-toggle" type="button" aria-label="显示密码">显示</button>
+      </div>
+    </label>
+
+    <p id="loginError" class="login-error" role="alert" hidden></p>
+
+    <button class="btn btn-primary btn-block" type="submit">登录</button>
+
+    <div class="demo-hint">
+      <div class="demo-hint__title">演示账号 · 点击填入</div>
+      <button class="demo-account" type="button" data-user="artist" data-pass="art123">
+        artist / art123 <span>美术</span>
+      </button>
+      <button class="demo-account" type="button" data-user="reviewer" data-pass="review123">
+        reviewer / review123 <span>审核</span>
+      </button>
+    </div>
+  </form>
+  <footer class="login-foot">CoinDuel 2D · 内部美术管线工具</footer>
+</section>
+
+<!-- ======================= 顶部栏（模块选择 / 美术任务共用） ======================= -->
+<header id="topbar" class="topbar" hidden>
+  <button id="brandHome" class="brand brand-btn" type="button" title="返回模块选择">
+    <span class="coin-mark" aria-hidden="true">C</span>
+    <span class="brand-text">
+      <strong>CoinDuel</strong>
+      <span>Workspace · 工作台</span>
+    </span>
+  </button>
+  <div class="topbar-right">
+    <div id="userChip" class="user-chip"></div>
+    <button id="logoutBtn" class="icon-btn" type="button" title="退出登录" aria-label="退出登录">
+      <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>
+      </svg>
+    </button>
+  </div>
+</header>
+
+<!-- ======================= 模块选择 ======================= -->
+<main id="moduleView" class="module-view" hidden>
+  <div class="module-inner">
+    <div class="module-head">
+      <span class="module-eyebrow">COINDUEL 2D · WORKSPACE</span>
+      <h1 id="moduleTitle" tabindex="-1">选择模块</h1>
+      <p>选择要进入的工作台。登录状态会保留，可随时从顶部返回这里。</p>
+    </div>
+    <div class="module-grid">
+      <a id="moduleLevel" class="module-card" href="#level-editor">
+        <span class="module-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18M3 9h18M3 15h18"/>
+          </svg>
+        </span>
+        <h2>关卡编辑</h2>
+        <p>编辑关卡布局、触发器和敌人波次，快速搭建 CoinDuel 关卡。</p>
+        <span class="module-card-foot">
+          <span class="module-cta">进入关卡编辑 <span aria-hidden="true">→</span></span>
+          <span id="levelTag" class="module-tag">链接待配置</span>
+        </span>
+      </a>
+      <a id="moduleArt" class="module-card module-card--accent" href="#art-tasks">
+        <span class="module-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>
+          </svg>
+        </span>
+        <h2>美术编辑</h2>
+        <p>审核美术任务、查看参考图，并为待处理任务上传最终图片。</p>
+        <span class="module-card-foot">
+          <span class="module-cta">进入美术任务 <span aria-hidden="true">→</span></span>
+        </span>
+      </a>
+    </div>
+  </div>
+</main>
+
+<!-- ======================= 美术任务 ======================= -->
+<div id="appView" class="app" hidden>
+  <main class="container">
+    <div class="page-head">
+      <div>
+        <button id="backToModules" class="back-link" type="button">← 模块选择</button>
+        <h1 id="artTitle" tabindex="-1">美术任务</h1>
+        <p>审核参考图，为待处理任务上传最终图片</p>
+      </div>
+    </div>
+
+    <section class="panel" aria-label="美术任务列表">
+      <div class="toolbar">
+        <div id="statusFilters" class="filters" role="group" aria-label="按状态筛选"></div>
+        <div id="resultMeta" class="toolbar-meta"></div>
+      </div>
+
+      <div id="tableWrap" class="table-wrap">
+        <table class="task-table">
+          <thead>
+            <tr>
+              <th class="col-asset">Asset ID</th>
+              <th class="col-prompt">Final Prompt</th>
+              <th class="col-ref">Ref Image</th>
+              <th class="col-status">Status</th>
+              <th class="col-actions">操作</th>
+            </tr>
+          </thead>
+          <tbody id="taskBody"></tbody>
+        </table>
+      </div>
+
+      <div class="pagination">
+        <div class="pagination-info">
+          <label class="page-size">
+            每页
+            <select id="pageSizeSelect" aria-label="每页条数">
+              <option value="8">8</option>
+              <option value="12">12</option>
+              <option value="20">20</option>
+            </select>
+            条
+          </label>
+          <span id="pageSummary"></span>
+        </div>
+        <nav id="pager" class="pager" aria-label="分页"></nav>
+      </div>
+    </section>
+  </main>
+</div>
+
+<input id="fileInput" class="visually-hidden" type="file" tabindex="-1" accept="image/png,image/jpeg,image/webp,image/gif,image/avif">
+
+<!-- ======================= 图片预览 ======================= -->
+<div id="lightbox" class="modal" hidden>
+  <div class="modal-backdrop" data-close-lightbox></div>
+  <figure class="lightbox-card" role="dialog" aria-modal="true" aria-label="图片预览">
+    <button class="lightbox-x" id="lightboxClose" type="button" aria-label="关闭预览">&times;</button>
+    <img id="lightboxImg" alt="图片预览">
+    <figcaption id="lightboxCap"></figcaption>
+  </figure>
+</div>
+
+<!-- ======================= 上传确认 ======================= -->
+<div id="uploadModal" class="modal" hidden>
+  <div class="modal-backdrop" data-close-upload></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="uploadTitle">
+    <div class="modal-head">
+      <h2 id="uploadTitle">上传图片</h2>
+      <button class="modal-x" id="uploadClose" type="button" aria-label="关闭">&times;</button>
+    </div>
+    <p id="uploadAsset" class="modal-sub"></p>
+    <div class="upload-preview">
+      <img id="uploadPreview" alt="待上传图片预览">
+      <div id="uploadProgress" class="upload-progress" aria-hidden="true"><span></span></div>
+    </div>
+    <div id="uploadMeta" class="upload-meta"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" id="uploadCancel" type="button">取消</button>
+      <button class="btn btn-primary" id="uploadConfirm" type="button">确认上传</button>
+    </div>
+  </div>
+</div>
+
+<div id="toastHost" class="toast-host" aria-live="polite" aria-atomic="false"></div>
+
+<noscript>
+  <div style="position:fixed;inset:0;z-index:999;display:grid;place-items:center;background:#0a0e14;color:#e8eef7;font-family:system-ui,sans-serif;padding:24px;text-align:center;">
+    本工具需要启用 JavaScript 才能使用。
+  </div>
+</noscript>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ============================================================
+   * 演示鉴权
+   * 说明：这是纯前端演示用的登录门禁，账号写死在前端。
+   *      接入真实后端时，请把 login() 换成 API 调用，并用服务端
+   *      下发的 token / 用户信息替换 DEMO_USERS 和 sessionStorage。
+   * ============================================================ */
+  var DEMO_USERS = [
+    { username: 'artist', password: 'art123', name: '小林', role: '美术' },
+    { username: 'reviewer', password: 'review123', name: '张审核', role: '审核' }
+  ];
+  var SESSION_KEY = 'coinduel.artpipeline.session';
+  var UPLOADS_KEY = 'coinduel.artpipeline.uploads.v1';
+  var MAX_FILE_BYTES = 5 * 1024 * 1024;
+  var MAX_IMAGE_DIM = 1200;
+
+  /* “关卡编辑”入口链接：需求要求先留空，配置后模块卡片会直接跳转 */
+  var LEVEL_EDITOR_URL = '';
+
+  /* ============================================================
+   * 测试数据（20 条）
+   * ============================================================ */
+  function refUrl(assetId) {
+    return 'https://picsum.photos/seed/' + encodeURIComponent(assetId) + '/320/180';
+  }
+  function largeRefUrl(url) {
+    return String(url).replace(/\/\d+\/\d+(\?.*)?$/, '/1000/562');
+  }
+
+  var TASKS = [
+    {
+      asset_id: 'coin_hero_idle_01',
+      final_prompt: 'Pixel-art coin mascot hero, idle pose, gold rim lighting, deep navy backdrop, 2D game character, crisp 1px outlines, centered with transparent-friendly margins',
+      ref_image: refUrl('coin_hero_idle_01'),
+      status: 'pending',
+      updated_at: '2026-11-24 13:20'
+    },
+    {
+      asset_id: 'coin_hero_run_cycle',
+      final_prompt: '8-frame pixel-art run cycle for coin mascot hero, side view, consistent silhouette, warm gold highlights, sprite sheet layout, no motion blur',
+      ref_image: refUrl('coin_hero_run_cycle'),
+      status: 'approved',
+      updated_at: '2026-11-24 11:05'
+    },
+    {
+      asset_id: 'meme_face_coin_grin',
+      final_prompt: 'Meme sticker, grinning gold coin face, bold black outline, high contrast, white background, chat sticker style, 512x512',
+      ref_image: refUrl('meme_face_coin_grin'),
+      status: 'pending',
+      updated_at: '2026-11-24 10:42'
+    },
+    {
+      asset_id: 'meme_face_shock',
+      final_prompt: 'Meme sticker, shocked coin face with cracked highlight, exaggerated eyes, bold outlines, transparent background, 512x512',
+      ref_image: refUrl('meme_face_shock'),
+      status: 'rejected',
+      updated_at: '2026-11-23 19:18'
+    },
+    {
+      asset_id: 'bg_arena_dusk',
+      final_prompt: '2D game arena background, dusk sky gradient, floating coin platforms, soft parallax layers, warm gold and violet palette, no characters',
+      ref_image: refUrl('bg_arena_dusk'),
+      status: 'processing',
+      updated_at: '2026-11-23 17:50'
+    },
+    {
+      asset_id: 'bg_arena_night',
+      final_prompt: '2D game arena background, night stage with neon rim light, reflective floor, deep blue and gold palette, parallax-ready layers',
+      ref_image: refUrl('bg_arena_night'),
+      status: 'pending',
+      updated_at: '2026-11-23 16:31'
+    },
+    {
+      asset_id: 'ui_button_gold',
+      final_prompt: 'Mobile game UI button set, gold trim, glossy dark face, pressed and idle states, rounded corners, clean vector look',
+      ref_image: refUrl('ui_button_gold'),
+      status: 'approved',
+      updated_at: '2026-11-23 14:12'
+    },
+    {
+      asset_id: 'ui_panel_glass',
+      final_prompt: 'Game UI glassmorphism panel, dark translucent surface, gold border, subtle noise, 9-slice friendly, 1024x1024',
+      ref_image: refUrl('ui_panel_glass'),
+      status: 'rejected',
+      updated_at: '2026-11-22 21:09'
+    },
+    {
+      asset_id: 'coin_flip_spritesheet',
+      final_prompt: 'Pixel-art coin flip animation, 6-frame sprite sheet, metallic gold shading, spin highlights, consistent pivot point',
+      ref_image: refUrl('coin_flip_spritesheet'),
+      status: 'pending',
+      updated_at: '2026-11-22 18:44'
+    },
+    {
+      asset_id: 'coin_trail_glow',
+      final_prompt: 'VFX asset, glowing golden coin trail, additive blending, seamless loop texture, black background, game-ready',
+      ref_image: refUrl('coin_trail_glow'),
+      status: 'approved',
+      updated_at: '2026-11-22 15:26'
+    },
+    {
+      asset_id: 'boss_magnet_king_01',
+      final_prompt: 'Boss concept art, Magnet King, bulky armored coin golem with horseshoe-magnet crown, front three-quarter view, game-ready silhouette',
+      ref_image: refUrl('boss_magnet_king_01'),
+      status: 'processing',
+      updated_at: '2026-11-22 12:03'
+    },
+    {
+      asset_id: 'boss_magnet_king_hurt',
+      final_prompt: 'Boss hurt expression sheet, Magnet King, three damage reactions, pixel-art style, readable at 64px',
+      ref_image: refUrl('boss_magnet_king_hurt'),
+      status: 'rejected',
+      updated_at: '2026-11-21 20:37'
+    },
+    {
+      asset_id: 'vfx_impact_sparks',
+      final_prompt: 'VFX sprite sheet, 8-frame impact sparks, gold and white, additive blending, black background, cartoon style',
+      ref_image: refUrl('vfx_impact_sparks'),
+      status: 'processing',
+      updated_at: '2026-11-21 18:12'
+    },
+    {
+      asset_id: 'vfx_coin_burst',
+      final_prompt: 'VFX sprite sheet, coin burst explosion, 10 frames, gold shards, soft glow, black background',
+      ref_image: refUrl('vfx_coin_burst'),
+      status: 'pending',
+      updated_at: '2026-11-21 16:48'
+    },
+    {
+      asset_id: 'texture_floor_marble',
+      final_prompt: 'Seamless tileable marble floor texture, dark navy with gold veins, top-down view, 1024x1024, game-ready',
+      ref_image: refUrl('texture_floor_marble'),
+      status: 'approved',
+      updated_at: '2026-11-21 11:24'
+    },
+    {
+      asset_id: 'texture_wall_brick',
+      final_prompt: 'Seamless tileable brick wall texture, worn stone, cool grey with subtle gold flecks, 1024x1024',
+      ref_image: refUrl('texture_wall_brick'),
+      status: 'rejected',
+      updated_at: '2026-11-20 22:56'
+    },
+    {
+      asset_id: 'icon_trophy_gold',
+      final_prompt: 'Game icon, golden trophy, glossy metal, subtle drop shadow, 256x256, centered composition, readable at 48px',
+      ref_image: refUrl('icon_trophy_gold'),
+      status: 'processing',
+      updated_at: '2026-11-20 19:40'
+    },
+    {
+      asset_id: 'icon_controller',
+      final_prompt: 'Game icon, retro controller with gold accents, flat vector with soft gradients, 256x256',
+      ref_image: refUrl('icon_controller'),
+      status: 'approved',
+      updated_at: '2026-11-20 17:15'
+    },
+    {
+      asset_id: 'char_shopkeeper_npc',
+      final_prompt: 'NPC character, coin shopkeeper, friendly round merchant with monocle, idle pose, 2D game style, full body',
+      ref_image: refUrl('char_shopkeeper_npc'),
+      status: 'rejected',
+      updated_at: '2026-11-20 14:02'
+    },
+    {
+      asset_id: 'logo_coinduel_v2',
+      final_prompt: 'Game logo, COIN DUEL wordmark, gold embossed letters, crossed coin duel motif, dark background, vector-clean',
+      ref_image: refUrl('logo_coinduel_v2'),
+      status: 'pending',
+      updated_at: '2026-11-20 10:30'
+    }
+  ];
+
+  var STATUS_META = {
+    pending: { label: '待处理' },
+    processing: { label: '处理中' },
+    approved: { label: '已通过' },
+    rejected: { label: '已驳回' }
+  };
+  var FILTERS = [
+    { key: 'all', label: '全部' },
+    { key: 'pending', label: '待处理' },
+    { key: 'processing', label: '处理中' },
+    { key: 'approved', label: '已通过' },
+    { key: 'rejected', label: '已驳回' }
+  ];
+
+  var ICON_UPLOAD = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>';
+  var ICON_CHECK = '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>';
+
+  /* ============================================================
+   * DOM
+   * ============================================================ */
+  var els = {
+    loginView: document.getElementById('loginView'),
+    loginForm: document.getElementById('loginForm'),
+    loginCard: document.querySelector('.login-card'),
+    loginUser: document.getElementById('loginUser'),
+    loginPass: document.getElementById('loginPass'),
+    togglePwd: document.getElementById('togglePwd'),
+    loginError: document.getElementById('loginError'),
+    topbar: document.getElementById('topbar'),
+    brandHome: document.getElementById('brandHome'),
+    moduleView: document.getElementById('moduleView'),
+    moduleTitle: document.getElementById('moduleTitle'),
+    moduleArt: document.getElementById('moduleArt'),
+    moduleLevel: document.getElementById('moduleLevel'),
+    levelTag: document.getElementById('levelTag'),
+    backToModules: document.getElementById('backToModules'),
+    artTitle: document.getElementById('artTitle'),
+    appView: document.getElementById('appView'),
+    userChip: document.getElementById('userChip'),
+    logoutBtn: document.getElementById('logoutBtn'),
+    statusFilters: document.getElementById('statusFilters'),
+    resultMeta: document.getElementById('resultMeta'),
+    tableWrap: document.getElementById('tableWrap'),
+    taskBody: document.getElementById('taskBody'),
+    pageSizeSelect: document.getElementById('pageSizeSelect'),
+    pageSummary: document.getElementById('pageSummary'),
+    pager: document.getElementById('pager'),
+    fileInput: document.getElementById('fileInput'),
+    lightbox: document.getElementById('lightbox'),
+    lightboxImg: document.getElementById('lightboxImg'),
+    lightboxCap: document.getElementById('lightboxCap'),
+    lightboxClose: document.getElementById('lightboxClose'),
+    uploadModal: document.getElementById('uploadModal'),
+    uploadAsset: document.getElementById('uploadAsset'),
+    uploadPreview: document.getElementById('uploadPreview'),
+    uploadProgress: document.getElementById('uploadProgress'),
+    uploadMeta: document.getElementById('uploadMeta'),
+    uploadConfirm: document.getElementById('uploadConfirm'),
+    uploadCancel: document.getElementById('uploadCancel'),
+    uploadClose: document.getElementById('uploadClose'),
+    toastHost: document.getElementById('toastHost')
+  };
+
+  /* ============================================================
+   * State
+   * ============================================================ */
+  var state = {
+    filter: 'all',
+    page: 1,
+    pageSize: 8,
+    uploads: loadUploads()
+  };
+  var currentUser = null;
+  var pendingAssetId = null;
+  var pendingUpload = null;
+  var uploadBusy = false;
+
+  /* ============================================================
+   * Helpers
+   * ============================================================ */
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+  function delay(ms) {
+    return new Promise(function (resolve) { setTimeout(resolve, ms); });
+  }
+  function formatBytes(bytes) {
+    if (!bytes && bytes !== 0) return '';
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+  }
+  function hashString(str) {
+    var h = 2166136261;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return Math.abs(h);
+  }
+  function fallbackThumb(label) {
+    var text = esc(String(label == null ? 'ref' : label).slice(0, 24));
+    var hue = hashString(String(label)) % 360;
+    var svg =
+      '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">' +
+        '<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">' +
+          '<stop offset="0" stop-color="hsl(' + hue + ', 34%, 20%)"/>' +
+          '<stop offset="1" stop-color="#0b121c"/>' +
+        '</linearGradient></defs>' +
+        '<rect width="320" height="180" fill="url(#bg)"/>' +
+        '<circle cx="160" cy="66" r="28" fill="none" stroke="rgba(242,193,78,.65)" stroke-width="3"/>' +
+        '<text x="160" y="75" text-anchor="middle" font-family="monospace" font-size="22" fill="#f2c14e">C</text>' +
+        '<text x="160" y="132" text-anchor="middle" font-family="monospace" font-size="11" fill="#8fa1b8">' + text + '</text>' +
+      '</svg>';
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  }
+
+  /* sessionStorage 在 file:// 或隐私模式下可能不可用，统一兜底 */
+  function sessionGet(key, fallback) {
+    try {
+      var v = window.sessionStorage.getItem(key);
+      return v === null ? fallback : v;
+    } catch (err) {
+      return fallback;
+    }
+  }
+  function sessionSet(key, value) {
+    try { window.sessionStorage.setItem(key, value); } catch (err) { /* ignore */ }
+  }
+  function sessionRemove(key) {
+    try { window.sessionStorage.removeItem(key); } catch (err) { /* ignore */ }
+  }
+  function loadUploads() {
+    try {
+      var raw = window.localStorage.getItem(UPLOADS_KEY);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (err) {
+      return {};
+    }
+  }
+  function persistUploads() {
+    try {
+      window.localStorage.setItem(UPLOADS_KEY, JSON.stringify(state.uploads));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  /* ============================================================
+   * Toasts
+   * ============================================================ */
+  function toast(message, type) {
+    var node = document.createElement('div');
+    node.className = 'toast' + (type ? ' toast--' + type : '');
+    node.textContent = message;
+    els.toastHost.appendChild(node);
+    setTimeout(function () {
+      node.classList.add('is-leaving');
+      setTimeout(function () {
+        if (node.parentNode) node.parentNode.removeChild(node);
+      }, 220);
+    }, 2800);
+  }
+
+  /* ============================================================
+   * Auth
+   * ============================================================ */
+  function restoreUser() {
+    var username = sessionGet(SESSION_KEY, '');
+    if (!username) return null;
+    for (var i = 0; i < DEMO_USERS.length; i++) {
+      if (DEMO_USERS[i].username === username) return DEMO_USERS[i];
+    }
+    return null;
+  }
+
+  function showLoginError(message) {
+    els.loginError.textContent = message;
+    els.loginError.hidden = false;
+    els.loginCard.classList.remove('is-shaking');
+    void els.loginCard.offsetWidth; /* restart animation */
+    els.loginCard.classList.add('is-shaking');
+  }
+
+  function showLoginView() {
+    els.topbar.hidden = true;
+    els.moduleView.hidden = true;
+    els.appView.hidden = true;
+    els.loginView.hidden = false;
+  }
+
+  function showModules() {
+    if (!currentUser) return;
+    els.loginView.hidden = true;
+    els.appView.hidden = true;
+    els.moduleView.hidden = false;
+    els.topbar.hidden = false;
+    renderUserChip(currentUser);
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (els.moduleTitle) els.moduleTitle.focus();
+  }
+
+  function openArtPage() {
+    if (!currentUser) return;
+    els.loginView.hidden = true;
+    els.moduleView.hidden = true;
+    els.appView.hidden = false;
+    els.topbar.hidden = false;
+    state.filter = 'all';
+    state.page = 1;
+    renderFilters();
+    renderTable();
+    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (els.artTitle) els.artTitle.focus();
+  }
+
+  function startSession(user) {
+    currentUser = user;
+    els.loginError.hidden = true;
+    showModules();
+  }
+
+  function renderUserChip(user) {
+    var initial = user.name ? user.name.charAt(0) : user.username.charAt(0).toUpperCase();
+    els.userChip.innerHTML =
+      '<span class="avatar" aria-hidden="true">' + esc(initial) + '</span>' +
+      '<span class="user-meta">' +
+        '<strong>' + esc(user.name) + '</strong>' +
+        '<span>' + esc(user.role) + ' · ' + esc(user.username) + '</span>' +
+      '</span>';
+  }
+
+  els.loginForm.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var username = els.loginUser.value.trim();
+    var password = els.loginPass.value;
+    if (!username || !password) {
+      showLoginError('请输入用户名和密码');
+      return;
+    }
+    var matched = null;
+    for (var i = 0; i < DEMO_USERS.length; i++) {
+      var u = DEMO_USERS[i];
+      if (u.username.toLowerCase() === username.toLowerCase() && u.password === password) {
+        matched = u;
+        break;
+      }
+    }
+    if (!matched) {
+      showLoginError('用户名或密码错误，请重试');
+      return;
+    }
+    sessionSet(SESSION_KEY, matched.username);
+    els.loginForm.reset();
+    els.loginPass.type = 'password';
+    els.togglePwd.textContent = '显示';
+    els.togglePwd.setAttribute('aria-label', '显示密码');
+    startSession(matched);
+    toast('欢迎回来，' + matched.name, 'success');
+  });
+
+  els.togglePwd.addEventListener('click', function () {
+    var show = els.loginPass.type === 'password';
+    els.loginPass.type = show ? 'text' : 'password';
+    els.togglePwd.textContent = show ? '隐藏' : '显示';
+    els.togglePwd.setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+    els.loginPass.focus();
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll('.demo-account'), function (btn) {
+    btn.addEventListener('click', function () {
+      els.loginUser.value = btn.getAttribute('data-user');
+      els.loginPass.value = btn.getAttribute('data-pass');
+      els.loginError.hidden = true;
+      els.loginPass.focus();
+    });
+  });
+
+  els.logoutBtn.addEventListener('click', function () {
+    sessionRemove(SESSION_KEY);
+    currentUser = null;
+    showLoginView();
+    els.loginUser.value = '';
+    els.loginPass.value = '';
+    els.loginError.hidden = true;
+    els.loginUser.focus();
+    toast('已退出登录');
+  });
+
+  /* ============================================================
+   * Module navigation
+   * ============================================================ */
+  if (LEVEL_EDITOR_URL) {
+    els.moduleLevel.href = LEVEL_EDITOR_URL;
+    els.levelTag.hidden = true;
+  }
+
+  els.moduleArt.addEventListener('click', function (event) {
+    event.preventDefault();
+    openArtPage();
+  });
+
+  els.moduleLevel.addEventListener('click', function (event) {
+    event.preventDefault();
+    if (LEVEL_EDITOR_URL) {
+      window.location.href = LEVEL_EDITOR_URL;
+    } else {
+      toast('关卡编辑页面链接尚未配置', 'error');
+    }
+  });
+
+  els.backToModules.addEventListener('click', showModules);
+
+  els.brandHome.addEventListener('click', function () {
+    if (currentUser) showModules();
+  });
+
+  /* ============================================================
+   * List rendering
+   * ============================================================ */
+  function filteredTasks() {
+    if (state.filter === 'all') return TASKS;
+    return TASKS.filter(function (task) { return task.status === state.filter; });
+  }
+  function totalPages() {
+    return Math.max(1, Math.ceil(filteredTasks().length / state.pageSize));
+  }
+
+  function renderFilters() {
+    var counts = { all: TASKS.length, pending: 0, processing: 0, approved: 0, rejected: 0 };
+    TASKS.forEach(function (task) {
+      if (counts[task.status] !== undefined) counts[task.status]++;
+    });
+
+    els.statusFilters.innerHTML = FILTERS.map(function (filter) {
+      var active = state.filter === filter.key;
+      return '<button type="button" aria-pressed="' + (active ? 'true' : 'false') +
+        '" class="filter-pill' + (active ? ' is-active' : '') + '" data-filter="' + filter.key + '">' +
+        esc(filter.label) +
+        '<span class="pill-count">' + counts[filter.key] + '</span>' +
+      '</button>';
+    }).join('');
+
+    els.resultMeta.textContent = '共 ' + TASKS.length + ' 条任务 · ' + counts.pending + ' 条待处理';
+  }
+
+  function actionsHtml(task) {
+    if (task.status !== 'pending') {
+      return '<span class="cell-muted">—</span>';
+    }
+    var uploaded = state.uploads[task.asset_id];
+    return '<div class="row-actions">' +
+      '<button type="button" class="btn btn-small btn-upload" data-action="upload" data-id="' + esc(task.asset_id) + '">' +
+        ICON_UPLOAD + (uploaded ? '重新上传' : '上传图片') +
+      '</button>' +
+      (uploaded
+        ? '<button type="button" class="uploaded-badge" data-action="view-uploaded" data-id="' + esc(task.asset_id) + '" title="查看已上传图片">' +
+            ICON_CHECK + '已上传</button>'
+        : '') +
+    '</div>';
+  }
+
+  function rowHtml(task) {
+    var meta = STATUS_META[task.status] || { label: task.status };
+    return '<tr>' +
+      '<td class="cell-asset">' +
+        '<div class="asset-id">' + esc(task.asset_id) + '</div>' +
+        '<div class="asset-sub">更新于 ' + esc(task.updated_at) + '</div>' +
+      '</td>' +
+      '<td class="cell-prompt">' +
+        '<div class="prompt" title="' + esc(task.final_prompt) + '">' + esc(task.final_prompt) + '</div>' +
+      '</td>' +
+      '<td class="cell-ref">' +
+        '<button type="button" class="ref-thumb-btn" data-action="view-ref" data-id="' + esc(task.asset_id) +
+          '" data-src="' + esc(largeRefUrl(task.ref_image)) + '" title="查看大图">' +
+          '<img class="ref-thumb" src="' + esc(task.ref_image) + '" data-asset="' + esc(task.asset_id) +
+            '" alt="' + esc(task.asset_id) + ' 的参考图" loading="lazy" decoding="async">' +
+        '</button>' +
+      '</td>' +
+      '<td class="cell-status">' +
+        '<span class="status status--' + esc(task.status) + '"><i></i>' + esc(meta.label) + '</span>' +
+      '</td>' +
+      '<td class="cell-actions">' + actionsHtml(task) + '</td>' +
+    '</tr>';
+  }
+
+  function buildPageList(current, total) {
+    if (total <= 7) {
+      var all = [];
+      for (var i = 1; i <= total; i++) all.push(i);
+      return all;
+    }
+    var set = {};
+    [1, total, current, current - 1, current + 1].forEach(function (p) {
+      if (p >= 1 && p <= total) set[p] = true;
+    });
+    if (current <= 3) { set[2] = true; set[3] = true; set[4] = true; }
+    if (current >= total - 2) { set[total - 1] = true; set[total - 2] = true; set[total - 3] = true; }
+    var sorted = Object.keys(set).map(Number).sort(function (a, b) { return a - b; });
+    var out = [];
+    var prev = 0;
+    sorted.forEach(function (p) {
+      if (prev && p - prev > 1) out.push('...');
+      out.push(p);
+      prev = p;
+    });
+    return out;
+  }
+
+  function renderPager(current, total) {
+    var pages = buildPageList(current, total);
+    var html = '<button type="button" class="page-btn" data-page="prev" aria-label="上一页"' +
+      (current === 1 ? ' disabled' : '') + '>&lsaquo;</button>';
+
+    pages.forEach(function (p) {
+      if (p === '...') {
+        html += '<span class="page-ellipsis">…</span>';
+      } else {
+        html += '<button type="button" class="page-btn' + (p === current ? ' is-current' : '') +
+          '" data-page="' + p + '"' + (p === current ? ' aria-current="page"' : '') + '>' + p + '</button>';
+      }
+    });
+
+    html += '<button type="button" class="page-btn" data-page="next" aria-label="下一页"' +
+      (current === total ? ' disabled' : '') + '>&rsaquo;</button>';
+
+    els.pager.innerHTML = html;
+  }
+
+  function renderTable() {
+    var filtered = filteredTasks();
+    var total = filtered.length;
+    var pages = Math.max(1, Math.ceil(total / state.pageSize));
+    if (state.page > pages) state.page = pages;
+    if (state.page < 1) state.page = 1;
+
+    var start = (state.page - 1) * state.pageSize;
+    var rows = filtered.slice(start, start + state.pageSize);
+
+    if (rows.length === 0) {
+      els.taskBody.innerHTML = '<tr><td colspan="5"><div class="empty-state">' +
+        '<span class="coin-mark" aria-hidden="true">C</span>' +
+        '<span>当前筛选条件下没有任务</span>' +
+        '<button type="button" class="btn btn-small btn-ghost" data-action="clear-filter">查看全部任务</button>' +
+      '</div></td></tr>';
+    } else {
+      els.taskBody.innerHTML = rows.map(rowHtml).join('');
+    }
+
+    els.pageSummary.textContent = total === 0
+      ? '暂无匹配任务'
+      : '第 ' + (start + 1) + '–' + (start + rows.length) + ' 条，共 ' + total + ' 条';
+
+    els.pageSizeSelect.value = String(state.pageSize);
+    renderPager(state.page, pages);
+  }
+
+  /* ============================================================
+   * Filter / pagination events
+   * ============================================================ */
+  els.statusFilters.addEventListener('click', function (event) {
+    var btn = event.target.closest('[data-filter]');
+    if (!btn) return;
+    var filter = btn.getAttribute('data-filter');
+    if (filter === state.filter) return;
+    state.filter = filter;
+    state.page = 1;
+    renderFilters();
+    renderTable();
+    els.tableWrap.scrollTop = 0;
+  });
+
+  els.pager.addEventListener('click', function (event) {
+    var btn = event.target.closest('button[data-page]');
+    if (!btn || btn.disabled) return;
+    var value = btn.getAttribute('data-page');
+    var pages = totalPages();
+    if (value === 'prev') state.page = Math.max(1, state.page - 1);
+    else if (value === 'next') state.page = Math.min(pages, state.page + 1);
+    else state.page = Number(value);
+    renderTable();
+    els.tableWrap.scrollTop = 0;
+  });
+
+  els.pageSizeSelect.addEventListener('change', function () {
+    state.pageSize = Number(els.pageSizeSelect.value) || 8;
+    state.page = 1;
+    renderTable();
+    els.tableWrap.scrollTop = 0;
+  });
+
+  /* ============================================================
+   * Table interactions
+   * ============================================================ */
+  els.taskBody.addEventListener('click', function (event) {
+    var target = event.target.closest('[data-action]');
+    if (!target) return;
+    var action = target.getAttribute('data-action');
+    var id = target.getAttribute('data-id');
+
+    if (action === 'clear-filter') {
+      state.filter = 'all';
+      state.page = 1;
+      renderFilters();
+      renderTable();
+      return;
+    }
+    if (action === 'view-ref') {
+      openLightbox(target.getAttribute('data-src'), id + ' · 参考图');
+      return;
+    }
+    if (action === 'view-uploaded') {
+      var record = state.uploads[id];
+      if (record && record.dataUrl) openLightbox(record.dataUrl, id + ' · 已上传');
+      return;
+    }
+    if (action === 'upload') {
+      pendingAssetId = id;
+      els.fileInput.value = '';
+      els.fileInput.click();
+    }
+  });
+
+  /* picsum 等外链图片加载失败时，用本地生成的 SVG 占位图兜底 */
+  els.tableWrap.addEventListener('error', function (event) {
+    var img = event.target;
+    if (!img || img.tagName !== 'IMG' || !img.classList.contains('ref-thumb')) return;
+    if (img.getAttribute('data-fallback') === '1') return;
+    img.setAttribute('data-fallback', '1');
+    img.src = fallbackThumb(img.getAttribute('data-asset') || 'ref');
+  }, true);
+
+  /* ============================================================
+   * Upload flow
+   * ============================================================ */
+  function readFileAsDataURL(file) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () { resolve(reader.result); };
+      reader.onerror = function () { reject(new Error('图片读取失败')); };
+      reader.readAsDataURL(file);
+    });
+  }
+  function loadImage(src) {
+    return new Promise(function (resolve, reject) {
+      var img = new Image();
+      img.onload = function () { resolve(img); };
+      img.onerror = function () { reject(new Error('无法解析该图片')); };
+      img.src = src;
+    });
+  }
+
+  async function prepareImage(file) {
+    var raw = await readFileAsDataURL(file);
+    var img = await loadImage(raw);
+
+    /* 小体积 PNG 保留透明度与原图，其余压缩为 JPEG 以便本地存储 */
+    if (file.type === 'image/png' && file.size <= 1200 * 1024) {
+      return { dataUrl: raw, width: img.naturalWidth, height: img.naturalHeight };
+    }
+
+    var scale = Math.min(1, MAX_IMAGE_DIM / Math.max(img.naturalWidth, img.naturalHeight));
+    var width = Math.max(1, Math.round(img.naturalWidth * scale));
+    var height = Math.max(1, Math.round(img.naturalHeight * scale));
+    var canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    var ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, width, height);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, 0, 0, width, height);
+    return { dataUrl: canvas.toDataURL('image/jpeg', 0.85), width: width, height: height };
+  }
+
+  els.fileInput.addEventListener('change', async function () {
+    var file = els.fileInput.files && els.fileInput.files[0];
+    var assetId = pendingAssetId;
+    els.fileInput.value = '';
+    if (!file || !assetId) return;
+
+    if (file.type.indexOf('image/') !== 0) {
+      toast('请选择图片文件', 'error');
+      return;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      toast('图片不能超过 5 MB', 'error');
+      return;
+    }
+
+    try {
+      var prepared = await prepareImage(file);
+      openUploadModal(assetId, file.name, file.size, prepared);
+    } catch (err) {
+      toast(err && err.message ? err.message : '图片处理失败', 'error');
+    }
+  });
+
+  function openUploadModal(assetId, fileName, fileSize, prepared) {
+    pendingUpload = {
+      assetId: assetId,
+      name: fileName,
+      size: fileSize,
+      dataUrl: prepared.dataUrl,
+      width: prepared.width,
+      height: prepared.height
+    };
+    uploadBusy = false;
+    els.uploadAsset.textContent = assetId + ' · 待处理';
+    els.uploadPreview.src = prepared.dataUrl;
+    els.uploadMeta.innerHTML =
+      '<span>' + esc(fileName) + '</span>' +
+      '<span>' + prepared.width + '×' + prepared.height + '</span>' +
+      '<span>' + formatBytes(fileSize) + '</span>';
+    els.uploadProgress.classList.remove('is-active');
+    els.uploadConfirm.disabled = false;
+    els.uploadCancel.disabled = false;
+    els.uploadConfirm.textContent = '确认上传';
+    els.uploadModal.hidden = false;
+    syncBodyLock();
+    els.uploadConfirm.focus();
+  }
+
+  function closeUploadModal(force) {
+    if (uploadBusy && !force) return;
+    els.uploadModal.hidden = true;
+    pendingUpload = null;
+    uploadBusy = false;
+    els.uploadProgress.classList.remove('is-active');
+    els.uploadConfirm.disabled = false;
+    els.uploadCancel.disabled = false;
+    els.uploadConfirm.textContent = '确认上传';
+    syncBodyLock();
+  }
+
+  async function confirmUpload() {
+    if (!pendingUpload || uploadBusy) return;
+    uploadBusy = true;
+    els.uploadConfirm.disabled = true;
+    els.uploadCancel.disabled = true;
+    els.uploadConfirm.textContent = '上传中…';
+    els.uploadProgress.classList.add('is-active');
+
+    var payload = pendingUpload;
+    await delay(900); /* 模拟上传耗时；接入真实接口时替换为 fetch */
+
+    var record = {
+      name: payload.name,
+      size: payload.size,
+      width: payload.width,
+      height: payload.height,
+      at: new Date().toISOString(),
+      dataUrl: payload.dataUrl
+    };
+    state.uploads[payload.assetId] = record;
+    var persisted = persistUploads();
+
+    closeUploadModal(true);
+    renderTable();
+    toast('“' + payload.assetId + '” 上传成功，等待审核', 'success');
+    if (!persisted) {
+      toast('本地存储空间不足，本次上传仅在当前页面有效', 'error');
+    }
+  }
+
+  els.uploadConfirm.addEventListener('click', confirmUpload);
+  els.uploadCancel.addEventListener('click', function () { closeUploadModal(false); });
+  els.uploadClose.addEventListener('click', function () { closeUploadModal(false); });
+  document.querySelector('[data-close-upload]').addEventListener('click', function () { closeUploadModal(false); });
+
+  /* ============================================================
+   * Lightbox
+   * ============================================================ */
+  function openLightbox(src, caption) {
+    delete els.lightboxImg.dataset.fallback;
+    els.lightboxImg.src = src;
+    els.lightboxImg.alt = caption;
+    els.lightboxCap.textContent = caption;
+    els.lightbox.hidden = false;
+    syncBodyLock();
+    els.lightboxClose.focus();
+  }
+  function closeLightbox() {
+    els.lightbox.hidden = true;
+    syncBodyLock();
+  }
+
+  els.lightboxClose.addEventListener('click', closeLightbox);
+  document.querySelector('[data-close-lightbox]').addEventListener('click', closeLightbox);
+  els.lightboxImg.addEventListener('error', function () {
+    if (els.lightboxImg.dataset.fallback === '1') return;
+    els.lightboxImg.dataset.fallback = '1';
+    els.lightboxImg.src = fallbackThumb(els.lightboxCap.textContent || 'image');
+  });
+
+  function syncBodyLock() {
+    var locked = !els.lightbox.hidden || !els.uploadModal.hidden;
+    document.body.classList.toggle('modal-open', locked);
+  }
+
+  /* ============================================================
+   * Keyboard
+   * ============================================================ */
+  document.addEventListener('keydown', function (event) {
+    if (event.key !== 'Escape') return;
+    if (!els.uploadModal.hidden) {
+      closeUploadModal(false);
+    } else if (!els.lightbox.hidden) {
+      closeLightbox();
+    }
+  });
+
+  /* ============================================================
+   * Boot
+   * ============================================================ */
+  var restored = restoreUser();
+  if (restored) {
+    startSession(restored);
+  } else {
+    showLoginView();
+    setTimeout(function () { els.loginUser.focus(); }, 60);
+  }
+})();
+</script>
+</body>
+</html>

@@ -2,14 +2,48 @@
     "id": 16,
     "width": 800,
     "height": 600,
-    "wall": { "thickness": 64 },
+    "wall": {
+        "thickness": 64
+    },
     "coins": [
-        { "type": "coin", "class": 1, "canshot": true, "x": -240, "y": 180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 240, "y": 180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 0, "y": -120 },
-        { "type": "block", "x": 0, "y": 60, "shape": "circle", "radius": 48 },
-        { "type": "mud", "x": -160, "y": -40, "shape": "circle", "radius": 48, "friction": 0.5 },
-        { "type": "mud", "x": 160, "y": -40, "shape": "circle", "radius": 48, "friction": 0.5 },
-        { "type": "bomb", "class": 1, "x": 0, "y": -40, "radius": 32 }
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "x": -260,
+            "y": 0
+        },
+        {
+            "type": "block",
+            "x": -80,
+            "y": 0,
+            "shape": "circle",
+            "radius": 48
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 120,
+            "y": 70,
+            "memeId": "coin_magnet",
+            "behaviors": [
+                "MagnetBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 250,
+            "y": -150
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": -10,
+            "y": -175
+        }
     ]
 }

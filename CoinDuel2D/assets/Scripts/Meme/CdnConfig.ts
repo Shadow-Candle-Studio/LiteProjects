@@ -87,3 +87,24 @@ export function resolveCdnManifestUrl(preferred?: string | null): string {
     if (isRemoteHttpsManifestUrl(u)) return u;
     return DEFAULT_CDN_MANIFEST_URL;
 }
+
+/**
+ * Absolute URL for a `/cdn`-relative asset path such as `textures/x.png`.
+ *
+ * Codex entries store repo-relative paths (`textures/doge.png`) because that is
+ * what the asset pipeline and manifest use. Resolving them here — instead of
+ * relying on AssetSyncManager's internal manifest-relative join — keeps memes
+ * loading correctly even when the codex arrives before the manifest, which
+ * otherwise resolves to a bare relative path and silently hits Resources.
+ *
+ * Absolute http(s) and data: URLs are returned untouched.
+ */
+export function memeAssetUrl(ref: string | null | undefined): string {
+    const r = String(ref || '').trim();
+    if (!r) return '';
+    if (/^(https?:\/\/|data:)/i.test(r)) return r;
+    // Already carries the cdn/ prefix.
+    const clean = r.replace(/\\/g, '/').replace(/^\.?\//, '');
+    const path = clean.startsWith('cdn/') ? clean : 'cdn/' + clean;
+    return jsdelivrUrl(path);
+}

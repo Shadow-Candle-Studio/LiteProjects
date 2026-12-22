@@ -192,7 +192,8 @@ export class ModCompiler {
             return btoa(unescape(encodeURIComponent(text)));
         }
         // Node / editor fallback
-        const buf = typeof Buffer !== 'undefined' ? Buffer.from(text, 'utf8') : null;
+        const B = (globalThis as { Buffer?: { from(s: string, enc: string): { toString(enc: string): string } } }).Buffer;
+        const buf = B ? B.from(text, 'utf8') : null;
         return buf ? buf.toString('base64') : text;
     }
 
@@ -200,7 +201,8 @@ export class ModCompiler {
         if (typeof atob === 'function') {
             return decodeURIComponent(escape(atob(b64)));
         }
-        const buf = typeof Buffer !== 'undefined' ? Buffer.from(b64, 'base64') : null;
+        const B = (globalThis as { Buffer?: { from(s: string, enc: string): { toString(enc: string): string } } }).Buffer;
+        const buf = B ? B.from(b64, 'base64') : null;
         return buf ? buf.toString('utf8') : b64;
     }
 }

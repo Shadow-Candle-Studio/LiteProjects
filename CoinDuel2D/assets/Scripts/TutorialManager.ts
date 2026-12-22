@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, tween, Tween, Button, RigidBody2D, Label } from 'cc';
+import { _decorator, Animation, Component, Node, Vec2, Vec3, tween, Tween, Button, RigidBody2D, CircleCollider2D, Label, Camera, Canvas, UITransform } from 'cc';
 import { GameLogic } from './GameLogic';
 import { UIManager } from './UIManager';
 import { CoinController } from './CoinController';
@@ -31,6 +31,8 @@ export interface DragTutorialStep {
     targetCoinIndex: number;
     /** 是否为最后一步（完成后结束教程） */
     isFinal?: boolean;
+    /** Enable interactive power-tier banner feedback while dragging. */
+    powerFeedback?: boolean;
 }
 
 /** 统一教程步骤：介绍或拖拽，可顺序混排 */
@@ -43,6 +45,7 @@ interface ResolvedDragStep {
     sourceCoin: Node;
     targetCoin: Node;
     isFinal: boolean;
+    powerFeedback: boolean;
 }
 
 /** 介绍步骤（无需解析，直接使用坐标） */
@@ -78,12 +81,31 @@ export class TutorialManager extends Component {
     private _wasLastStep: boolean = false;
     /** 本次拖拽实际使用的硬币（可能不是教程指定的那枚）。 */
     private _draggedCoin: Node | null = null;
+    private _activePowerTier: 'soft' | 'medium' | 'strong' | null = null;
+    private _skipBound: boolean = false;
+    private _tipsBound: boolean = false;
+    private _indicatorTarget:
+        | { kind: 'coin'; coin: Node }
+        | { kind: 'point'; x: number; y: number; radius: number }
+        | null = null;
+
+    private static readonly _POWER_HINT_KEYS: Record<'soft' | 'medium' | 'strong', string> = {
+        soft: 'tutorial_power_soft',
+        medium: 'tutorial_power_medium',
+        strong: 'tutorial_power_strong',
+    };
 
     // ── 介绍步骤自动推进延迟 ──
     private _introAutoDelay: number = 4;
 
     // ── 手势提示 ──
     private static readonly _tagGesture = 100;
+    /** Tween tag for the stationary tap-to-rewind press animation. */
+    private static readonly _tagRewindTap = 101;
+    /** Board-unit gap between the failure card and the tap hand. */
+    private static readonly _rewindHandGap = 10;
+    /** The shared Click hand is currently in stationary tap-to-rewind mode. */
+    private _rewindTapShowing = false;
 
     // ── 闲置提示（从 GameLogic 移入）──
     public idleShowDelay: number = 5;
@@ -91,7 +113,125 @@ export class TutorialManager extends Component {
     private _isClickNodeShowing: boolean = false;
     public isDragging: boolean = false;
     /** 游戏已结束（失败/胜利弹窗显示中），抑制闲置提示 */
-    public gameOver: boolean = false;
+    public get gameOver(): boolean {
+        return this._gameOver;
+    }
+    /** Ending the round also hides a hint already on screen (it used to linger over the result panel). */
+    public set gameOver(value: boolean) {
+        this._gameOver = value;
+        if (value) this._hideClickNode();
+    }
+    private _gameOver = false;
+
+    // ── board -> UI mapping ──
+    // The hand and target arrows live on the UI canvas but point at coins on the
+    // world canvas. Copying coin.position across only lined up when the world camera
+    // showed exactly 1280x720 at rest; any other zoom or aspect put the hand off target.
+
+    /** coinGroup-local point -> local point in `uiNode`'s parent space. */
+    private _boardToUI(local: Vec3, uiNode: Node): Vec3 {
+        const cam = this.gameLogic?.mainCamera;
+        const group = this.gameLogic?.coinGroup;
+        const parent = uiNode.parent;
+        const uiCam = this._uiCamera(uiNode);
+        if (!cam || !group?.isValid || !parent || !uiCam) return new Vec3(local.x, local.y, 0);
+        const world = new Vec3();
+        Vec3.transformMat4(world, local, group.worldMatrix);
+        const screenPt = cam.worldToScreen(world, new Vec3());
+        const uiWorld = uiCam.screenToWorld(screenPt, new Vec3());
+        const out = parent.getComponent(UITransform)?.convertToNodeSpaceAR(uiWorld) ?? uiWorld;
+        out.z = 0;
+        return out;
+    }
+
+    /** UI units per board unit (board radius -> arrow radius). */
+    private _boardScaleToUI(uiNode: Node): number {
+        const cam = this.gameLogic?.mainCamera;
+        const uiCam = this._uiCamera(uiNode);
+        if (!cam || !uiCam || cam.orthoHeight <= 0) return 1;
+        return uiCam.orthoHeight / cam.orthoHeight;
+    }
+
+    private _uiCamera(node: Node): Camera | null {
+        for (let p: Node | null = node.parent; p; p = p.parent) {
+            const canvas = p.getComponent(Canvas);
+            if (canvas) return canvas.cameraComponent;
+        }
+        return null;
+    }
+
+    /** Ensure UI overlay indicators match their UICanvas render layer so UICamera draws them accurately. */
+    private _syncNodeLayerToParent(node: Node | null | undefined): void {
+        if (!node || !node.isValid) return;
+        const targetLayer = node.parent?.layer;
+        if (!targetLayer || targetLayer <= 1) return;
+        const apply = (n: Node) => {
+            n.layer = targetLayer;
+            for (const ch of n.children ?? []) {
+                if (ch && ch.isValid) apply(ch);
+            }
+        };
+        apply(node);
+    }
+
+    /** Keep the tutorial hand rendered above the tutorial banner so upward drags stay visible. */
+    private _ensureClickAboveTips(clickNode: Node): void {
+        const parent = clickNode.parent;
+        const tipsNode = this.uiTips?.node;
+        if (!parent || !tipsNode || tipsNode.parent !== parent) return;
+        const siblings = parent.children;
+        const tipsIdx = siblings.indexOf(tipsNode);
+        const clickIdx = siblings.indexOf(clickNode);
+        if (tipsIdx >= 0 && clickIdx >= 0 && clickIdx < tipsIdx && typeof clickNode.setSiblingIndex === 'function') {
+            clickNode.setSiblingIndex(tipsIdx);
+        }
+    }
+
+    /** Resolve target coin radius in coinGroup-local space for different coin sizes. */
+    private _resolveTargetRadius(coin: Node): number {
+        const group = this.gameLogic?.coinGroup;
+        const baseScaleX = (group && Math.abs(group.worldScale?.x ?? 1) > 1e-4)
+            ? Math.abs(group.worldScale.x)
+            : 1;
+        const coinScaleX = Math.abs(coin.worldScale?.x ?? 1) / baseScaleX;
+        const cc = coin.getComponent(CircleCollider2D);
+        if (cc && cc.enabled && cc.radius > 0) {
+            return cc.radius * coinScaleX;
+        }
+        const ut = coin.getComponent(UITransform);
+        if (ut && ut.width > 0 && ut.height > 0) {
+            return Math.min(ut.width, ut.height) * 0.5 * coinScaleX;
+        }
+        return (this.gameLogic?.coinRadius ?? 32) * coinScaleX;
+    }
+
+    /** Continuously keep TargetIndicator aligned with world camera zoom / aspect changes. */
+    private _syncTargetIndicatorTransform(isInitialOpen: boolean): void {
+        const indicator = this.uiManager?.targetIndicator;
+        const target = this._indicatorTarget;
+        if (!indicator || !indicator.node?.isValid || !target) return;
+
+        this._syncNodeLayerToParent(indicator.node);
+        let boardPos: Vec3;
+        let boardRadius: number;
+        if (target.kind === 'coin') {
+            if (!target.coin || !target.coin.isValid || !target.coin.active) return;
+            boardPos = target.coin.position;
+            boardRadius = this._resolveTargetRadius(target.coin);
+        } else {
+            boardPos = new Vec3(target.x, target.y, 0);
+            boardRadius = target.radius;
+        }
+
+        const uiPos = this._boardToUI(boardPos, indicator.node);
+        const uiRadius = boardRadius * this._boardScaleToUI(indicator.node);
+        indicator.node.setPosition(uiPos);
+        if (isInitialOpen || typeof indicator.setRadius !== 'function') {
+            indicator.open(uiRadius);
+        } else if (indicator.node.active) {
+            indicator.setRadius(uiRadius);
+        }
+    }
 
     // ── 教程生命周期 ──
 
@@ -108,6 +248,7 @@ export class TutorialManager extends Component {
     public startTutorial(steps: TutorialStep[]): void {
         this._active = true;
         this._currentStepIndex = 0;
+        this._activePowerTier = null;
 
         // 解析拖拽步骤索引为 Node 引用（硬币销毁后索引会变，必须用引用）
         const coins = this._getRealCoins();
@@ -128,6 +269,7 @@ export class TutorialManager extends Component {
                 sourceCoin: source,
                 targetCoin: target,
                 isFinal: s.isFinal ?? false,
+                powerFeedback: s.powerFeedback ?? false,
             });
         }
         this._steps = resolved;
@@ -138,20 +280,52 @@ export class TutorialManager extends Component {
         }
 
         this._bindSkipButton();
+        this._bindTipsEvents();
         this._showSkipButton();
         this._snapshotPositions();
         this._beginCurrentStep();
+        this.onLayoutChanged?.();
     }
 
     /** 跳过教程 */
     public skipTutorial(): void {
+        const wasActive = this._active;
         this._active = false;
+        this.isDragging = false;
+        this._activePowerTier = null;
         this.unscheduleAllCallbacks();
         this._hideGestureHint();
         this._hideTargetIndicator();
         this._hideHint();
         this._hideSkipButton();
         this._clearCoinHighlight();
+        if (wasActive) this.onLayoutChanged?.();
+    }
+
+    protected onDestroy(): void {
+        this.unscheduleAllCallbacks();
+        if (this._tipsBound && this.uiTips?.node?.isValid) {
+            this.uiTips.node.off(Node.EventType.TOUCH_END, this.onIntroClick, this);
+        }
+        if (this.uiTips) {
+            this.uiTips.onLayoutChanged = null;
+        }
+        this._tipsBound = false;
+        if (this._skipBound && this.btnSkip?.node?.isValid) {
+            this.btnSkip.node.off(Button.EventType.CLICK, this.skipTutorial, this);
+        }
+        this._skipBound = false;
+    }
+
+    /** Tutorial chrome (hint banner, Skip button) appeared/disappeared; GameScene refits the camera. */
+    public onLayoutChanged: (() => void) | null = null;
+
+    /** Tutorial-only UI the board must stay clear of while the tutorial runs. */
+    public get layoutNodes(): { top: Node | null; bottom: Node | null } {
+        return {
+            top: this._active ? this.uiTips?.node ?? null : null,
+            bottom: this._active ? this.btnSkip?.node ?? null : null,
+        };
     }
 
     /** 教程是否激活 */
@@ -196,13 +370,9 @@ export class TutorialManager extends Component {
             return false;
         }
 
-        // 拖拽步驟只允許操作提示中的來源硬幣
-        if (coin !== step.sourceCoin) {
-            console.log('[Tutorial] drag blocked: only', step.sourceCoin?.name, 'is allowed');
-            return false;
-        }
-
+        // 拖拽步驟：允許玩家自由拖拽任一可操作硬幣（保留教學提示與箭頭，不鎖死順序）。
         this._draggedCoin = coin;
+        this._activePowerTier = null;
         this._hideGestureHint();
         this._hitTargetThisTurn = false;
         this._snapshotPositions();
@@ -219,19 +389,43 @@ export class TutorialManager extends Component {
         this._hideTargetIndicator();
     }
 
-    /** 硬币碰撞时调用，验证是否击中目标 */    public onCoinHit(hitCoin: Node): void {
+    /** Live-update the Force tutorial banner as drag length crosses Cyan / Yellow / Orange bands. */
+    public onDragPowerChanged(dragDistance: number, velocityFactor: number): void {
+        if (!this._active || !this.isDragging) return;
+        const step = this._steps[this._currentStepIndex];
+        if (!step || step.type !== 'drag' || !step.powerFeedback) return;
+
+        if (!Number.isFinite(dragDistance) || dragDistance < 5) {
+            if (this._activePowerTier !== null) {
+                this._activePowerTier = null;
+                this._showHint(step.hintKey);
+            }
+            return;
+        }
+
+        const tier = GameLogic.computeLaunchPowerProfile(dragDistance, velocityFactor).tier;
+        if (tier === this._activePowerTier) return;
+        this._activePowerTier = tier;
+        this._showHint(TutorialManager._POWER_HINT_KEYS[tier]);
+    }
+
+    /** Restore the step prompt if a drag finishes below the launch threshold. */
+    public onDragCancelled(): void {
+        this._activePowerTier = null;
+        if (!this._active) return;
+        const step = this._steps[this._currentStepIndex];
+        if (!step || step.type !== 'drag' || !step.powerFeedback) return;
+        this._showHint(step.hintKey);
+    }
+
+    /** 硬币碰撞时调用：新手教程放宽规则，击中任意硬币均算有效命中。 */
+    public onCoinHit(hitCoin: Node): void {
         if (!this._active) return;
         const step = this._steps[this._currentStepIndex];
         if (!step || step.type !== 'drag') return;
 
-        // 目标硬币被撞到 → 记录（用引用比对，硬币被打飞后索引会变）
-        if (hitCoin === step.targetCoin) {
-            this._hitTargetThisTurn = true;
-            console.log('[Tutorial] target hit:', hitCoin.name);
-        } else {
-            console.log('[Tutorial] hit a different coin:', hitCoin.name,
-                '(target was', step.targetCoin?.name + ')');
-        }
+        this._hitTargetThisTurn = true;
+        console.log('[Tutorial] coin hit:', hitCoin.name);
     }
 
     /**
@@ -240,28 +434,28 @@ export class TutorialManager extends Component {
      */
     public onTurnSettled(): boolean {
         if (!this._active) return true;
+        this._activePowerTier = null;
         const step = this._steps[this._currentStepIndex];
         if (!step || step.type !== 'drag') return true;
 
         const hitCount = this.gameLogic?.coinHitCount ?? 0;
         const fallCount = this.gameLogic?.coinFallCount ?? 0;
+        const coinsBeforeClear = this.gameLogic?.countCoins() ?? 0;
 
-        // 教程要求必须命中当前步骤指定的目标硬币，且没有硬币掉出桌面。
-        // 否则按出手前的快照还原这一发，让玩家重试当前步骤。
-        const hitTarget = this._hitTargetThisTurn;
+        // 放宽规则：新手教程可以打场上任意「1 枚」硬币（不强制固定顺序），
+        // 但撞到 2 枚及以上或掉出桌面仍按核心规则判犯规。
+        const cleanSingleHit = hitCount === 1;
 
-        if (hitTarget && fallCount === 0) {
-            // ✅ 撞到了硬币 → 继续正常结算（出手硬币被打飞消失）
+        if (cleanSingleHit && fallCount === 0) {
+            // ✅ 撞到了任意硬币 → 继续正常结算（出手硬币被打飞消失）
             this._foulCount = 0;
-            // 在推进索引之前，记录当前步是否为最终步
-            this._wasLastStep = step.isFinal;
-            if (step.isFinal) {
-                // 最后一步完成 → 显示完成提示，打飞特效结束后由 processResult 调用 skipTutorial
+            // 若本发清完只剩最后 1 枚，或已到教程最后一步，即结束教程并判胜
+            this._wasLastStep = step.isFinal || coinsBeforeClear <= 2;
+            if (this._wasLastStep) {
                 this._showHint('tutorial_complete');
             } else {
-                // 立即推进步骤索引（让 onCoinDragStart 马上用新步骤的 sourceCoin）
                 this._currentStepIndex++;
-                // 延迟到打飞动画结束后更新 UI
+                // 延迟到打飞动画结束后按场上剩余硬币动态更新提示
                 this.scheduleOnce(() => {
                     if (this._active) {
                         this._beginCurrentStep();
@@ -280,9 +474,8 @@ export class TutorialManager extends Component {
 
             if (fallCount > 0) {
                 this._showHint('tutorial_foul_fall');
-            } else if (hitCount > 0) {
-                // 撞到了别的硬币，没有按教程指定的顺序击打
-                this._showHint('tutorial_wrong_target');
+            } else if (hitCount >= 2) {
+                this._showHint('tutorial_foul_multi_hit');
             } else {
                 // 没撞到任何硬币（空挥）
                 this._showHint('tutorial_miss');
@@ -333,9 +526,10 @@ export class TutorialManager extends Component {
         const indicator = this.uiManager?.targetIndicator;
         if (indicator) {
             if (step.radius > 0) {
-                indicator.node.setPosition(step.x, step.y, 0);
-                indicator.open(step.radius);
+                this._indicatorTarget = { kind: 'point', x: step.x, y: step.y, radius: step.radius };
+                this._syncTargetIndicatorTransform(true);
             } else {
+                this._indicatorTarget = null;
                 indicator.close();
             }
         }
@@ -351,21 +545,41 @@ export class TutorialManager extends Component {
         }, this._introAutoDelay);
     }
 
-    /** 开始拖拽步骤：高亮硬币 + 显示手势提示 + 目标指示器 */
+    /** 开始拖拽步骤：高亮建议硬币 + 显示手势提示 + 目标指示器（若玩家自由选了其他路线则自动适配场上剩余硬币） */
     private _beginDragStep(step: ResolvedDragStep): void {
-        const { sourceCoin, targetCoin } = step;
-        // 硬币已在上一击被打飞（例如教程中途状态丢失）→ 跳过该步，避免教程卡死
-        if (!sourceCoin || !sourceCoin.isValid || !targetCoin || !targetCoin.isValid) {
-            if (this._currentStepIndex < this._steps.length - 1) {
-                this._currentStepIndex++;
-                this._beginCurrentStep();
-            } else {
-                this.skipTutorial();
-            }
+        this._activePowerTier = null;
+        const liveCoins = (this.gameLogic?.coinGroup?.children ?? []).filter(
+            (c) => c.isValid && c.active && !!c.getComponent(CoinController),
+        );
+        if (liveCoins.length < 2) {
+            this.skipTutorial();
             return;
         }
 
-        // 高亮源硬币
+        // 优先用当前被锁定的接力币作为起手提示；否则沿用步骤预设；再否则取场上第一枚
+        const locked = liveCoins.find((c) => c.getComponent(CoinController)?.allowedOperation);
+        const sourceCoin = (locked && locked.isValid)
+            ? locked
+            : (step.sourceCoin?.isValid && step.sourceCoin.active ? step.sourceCoin : liveCoins[0]);
+
+        // 优先用步骤预设目标（若仍存活且不是起手币）；否则取离起手币最近的另一枚
+        let targetCoin: Node | null = (step.targetCoin?.isValid && step.targetCoin.active && step.targetCoin !== sourceCoin)
+            ? step.targetCoin
+            : null;
+        if (!targetCoin) {
+            let bestDist = Number.POSITIVE_INFINITY;
+            for (const c of liveCoins) {
+                if (c === sourceCoin) continue;
+                const d = Math.hypot(c.position.x - sourceCoin.position.x, c.position.y - sourceCoin.position.y);
+                if (d < bestDist) { bestDist = d; targetCoin = c; }
+            }
+        }
+        if (!targetCoin) {
+            this.skipTutorial();
+            return;
+        }
+
+        // 高亮建议源硬币
         this._clearCoinHighlight();
         this._highlightCoin(sourceCoin);
 
@@ -391,14 +605,13 @@ export class TutorialManager extends Component {
         Vec3.subtract(dir, sourceCoin.position, targetCoin.position);
         dir.normalize();
 
-        const startPos = new Vec3(sourceCoin.position.x, sourceCoin.position.y, 0);
-        const endPos = new Vec3(
-            startPos.x + dir.x * 80,
-            startPos.y + dir.y * 80,
-            0,
-        );
+        const boardStart = new Vec3(sourceCoin.position.x, sourceCoin.position.y, 0);
+        const boardEnd = new Vec3(boardStart.x + dir.x * 80, boardStart.y + dir.y * 80, 0);
+        const startPos = this._boardToUI(boardStart, clickNode);
+        const endPos = this._boardToUI(boardEnd, clickNode);
 
         clickNode.setPosition(startPos);
+        this._ensureClickAboveTips(clickNode);
         clickNode.active = true;
 
         Tween.stopAllByTag(TutorialManager._tagGesture);
@@ -432,13 +645,14 @@ export class TutorialManager extends Component {
             console.warn('[Tutorial] targetIndicator 未绑定，无法显示箭头');
             return;
         }
-        indicator.node.setPosition(targetCoin.position);
-        indicator.open(this.gameLogic?.coinRadius ?? 32);
+        this._indicatorTarget = { kind: 'coin', coin: targetCoin };
+        this._syncTargetIndicatorTransform(true);
         console.log('[Tutorial] indicator ->', targetCoin.name, '@', targetCoin.position.x, targetCoin.position.y);
     }
 
     /** 隐藏目标指示器 */
     private _hideTargetIndicator(): void {
+        this._indicatorTarget = null;
         this.uiManager?.targetIndicator?.close();
     }
 
@@ -503,10 +717,18 @@ export class TutorialManager extends Component {
 
     /** 绑定跳过按钮点击事件 */
     private _bindSkipButton(): void {
-        if (this.btnSkip) {
-            this.btnSkip.node.on(Button.EventType.CLICK, () => {
-                this.skipTutorial();
-            }, this);
+        if (this.btnSkip && !this._skipBound) {
+            this._skipBound = true;
+            this.btnSkip.node.on(Button.EventType.CLICK, this.skipTutorial, this);
+        }
+    }
+
+    private _bindTipsEvents(): void {
+        if (!this.uiTips) return;
+        this.uiTips.onLayoutChanged = () => this.onLayoutChanged?.();
+        if (!this._tipsBound && this.uiTips.node?.isValid) {
+            this._tipsBound = true;
+            this.uiTips.node.on(Node.EventType.TOUCH_END, this.onIntroClick, this);
         }
     }
 
@@ -530,6 +752,8 @@ export class TutorialManager extends Component {
         const label = this.btnSkip.node.getComponentInChildren(Label);
         if (label) label.string = I18n.t('tutorial_skip');
         this.btnSkip.node.active = true;
+        // Skip sits on the bottom wall, right where the Streak/Best strip is drawn.
+        this._setBoardStatsVisible(false);
     }
 
     /** 隐藏跳过按钮 */
@@ -537,6 +761,12 @@ export class TutorialManager extends Component {
         if (this.btnSkip) {
             this.btnSkip.node.active = false;
         }
+        this._setBoardStatsVisible(true);
+    }
+
+    private _setBoardStatsVisible(visible: boolean): void {
+        const stats = this.gameLogic?.coinGroup?.getChildByName('WorldStats');
+        if (stats?.isValid) stats.active = visible;
     }
 
     // ── 闲置提示（从 GameLogic 移入）──
@@ -589,14 +819,13 @@ export class TutorialManager extends Component {
         }
 
         const { source, direction } = hint;
-        const startPos = new Vec3(source.position.x, source.position.y, 0);
-        const endPos = new Vec3(
-            startPos.x + direction.x * 80,
-            startPos.y + direction.y * 80,
-            0,
-        );
+        const boardStart = new Vec3(source.position.x, source.position.y, 0);
+        const boardEnd = new Vec3(boardStart.x + direction.x * 80, boardStart.y + direction.y * 80, 0);
+        const startPos = this._boardToUI(boardStart, clickNode);
+        const endPos = this._boardToUI(boardEnd, clickNode);
 
         clickNode.setPosition(startPos);
+        this._ensureClickAboveTips(clickNode);
         clickNode.active = true;
         this._isClickNodeShowing = true;
 
@@ -615,6 +844,7 @@ export class TutorialManager extends Component {
 
     /** 隐藏闲置手势提示 */
     private _hideClickNode(): void {
+        if (this._rewindTapShowing) this.hideRewindTapHint();
         const clickNode = this.uiManager?.clickNode;
         if (clickNode && clickNode.isValid) {
             Tween.stopAllByTag(TutorialManager._tagGesture);
@@ -624,18 +854,155 @@ export class TutorialManager extends Component {
         this._hideTargetIndicator();
     }
 
+    // ── Tap-to-rewind hand (Stage failure) ──
+    // Rewind is armed by GameLogic._armTapRestart and fires on a single TOUCH_END / MOUSE_UP
+    // anywhere on screen, so the hint is a stationary press-and-release, never a drag path.
+
+    /** Show the shared Click hand as a stationary tap beside / below the failure card. */
+    private _showRewindTapHint(): void {
+        const clickNode = this.uiManager?.clickNode;
+        if (!clickNode || !clickNode.isValid) return;
+        if (!this._placeRewindTapHint(clickNode)) return;
+
+        Tween.stopAllByTag(TutorialManager._tagGesture);
+        this._ensureClickAboveTips(clickNode);
+        clickNode.active = true;
+        this._rewindTapShowing = true;
+
+        // Freeze the drag clip (it slides the sprite sideways) on its first, un-pressed frame.
+        const state = this._clickClipState(clickNode);
+        this._sampleClickClip(state, 0);
+        state?.pause?.();
+
+        const hand = clickNode.children[0] ?? clickNode;
+        Tween.stopAllByTag(TutorialManager._tagRewindTap);
+        hand.setScale(1, 1, 1);
+        tween(hand)
+            .tag(TutorialManager._tagRewindTap)
+            .delay(0.35)
+            .call(() => this._sampleClickClip(state, 0.1))
+            .to(0.12, { scale: new Vec3(0.86, 0.86, 1) }, { easing: 'quadOut' })
+            .delay(0.08)
+            .call(() => this._sampleClickClip(state, 0))
+            .to(0.18, { scale: new Vec3(1, 1, 1) }, { easing: 'quadOut' })
+            .delay(0.35)
+            .union()
+            .repeatForever()
+            .start();
+    }
+
+    /** Stop and hide the tap-to-rewind hand immediately and restore the drag clip for tutorial hints. */
+    public hideRewindTapHint(): void {
+        if (!this._rewindTapShowing) return;
+        this._rewindTapShowing = false;
+        Tween.stopAllByTag(TutorialManager._tagRewindTap);
+        const clickNode = this.uiManager?.clickNode;
+        if (!clickNode || !clickNode.isValid) return;
+        clickNode.active = false;
+        const hand = clickNode.children[0] ?? clickNode;
+        hand.setScale(1, 1, 1);
+        const anim = clickNode.getComponent(Animation);
+        const clipName = anim?.defaultClip?.name;
+        if (anim && clipName) anim.play(clipName);
+    }
+
+    /**
+     * Anchor the hand next to the failure card in board space, then map to the UI canvas.
+     * Prefers below the card, then right, left and above, so the hand never covers card text.
+     */
+    private _placeRewindTapHint(clickNode: Node): boolean {
+        const rect = this.gameLogic?.getRewindCardRect?.();
+        if (!rect) return false;
+        const k = Math.max(1e-4, this._boardScaleToUI(clickNode));
+        const fp = this._handFootprint(clickNode);
+        // Hand extents relative to the fingertip (node origin), in board units.
+        const L = fp.left / k;
+        const R = fp.right / k;
+        const T = fp.top / k;
+        const B = fp.bottom / k;
+        const gap = TutorialManager._rewindHandGap;
+        const hw = rect.halfW;
+        const hh = rect.halfH;
+        const cardL = rect.x - rect.width / 2;
+        const cardR = rect.x + rect.width / 2;
+        const cardT = rect.y + rect.height / 2;
+        const cardB = rect.y - rect.height / 2;
+        const clampX = (x: number) => Math.max(-hw - L, Math.min(hw - R, x));
+        const clampY = (y: number) => Math.max(-hh - B, Math.min(hh - T, y));
+        const fitsX = (x: number) => x + L >= -hw && x + R <= hw;
+        const fitsY = (y: number) => y + B >= -hh && y + T <= hh;
+
+        const candidates: { x: number; y: number }[] = [
+            { x: clampX(rect.x), y: cardB - gap - T },
+            { x: cardR + gap - L, y: clampY(rect.y) },
+            { x: cardL - gap - R, y: clampY(rect.y) },
+            { x: clampX(rect.x), y: cardT + gap - B },
+        ];
+        const pick = candidates.find((c) => fitsX(c.x) && fitsY(c.y)) ?? candidates[0];
+        clickNode.setPosition(this._boardToUI(new Vec3(pick.x, pick.y, 0), clickNode));
+        return true;
+    }
+
+    /** Hand sprite extents around the Click node origin (fingertip), in UI units. */
+    private _handFootprint(clickNode: Node): { left: number; right: number; top: number; bottom: number } {
+        const hand = clickNode.children[0];
+        const ut = hand?.getComponent(UITransform);
+        if (!hand || !ut || !(ut.width > 0) || !(ut.height > 0)) {
+            return { left: -30, right: 96, top: 22, bottom: -136 };
+        }
+        // Base pose = first key of the click clip; ignore any sideways drag offset in flight.
+        const baseX = 33.46;
+        const baseY = hand.position.y;
+        const ax = ut.anchorX ?? 0.5;
+        const ay = ut.anchorY ?? 0.5;
+        return {
+            left: baseX - ut.width * ax,
+            right: baseX + ut.width * (1 - ax),
+            top: baseY + ut.height * (1 - ay),
+            bottom: baseY - ut.height * ay,
+        };
+    }
+
+    private _clickClipState(clickNode: Node): any {
+        const anim = clickNode.getComponent(Animation);
+        const clipName = anim?.defaultClip?.name;
+        if (!anim || !clipName || typeof anim.getState !== 'function') return null;
+        return anim.getState(clipName) ?? null;
+    }
+
+    /** Sample the existing click clip: t=0 is the open hand, t≈0.1 the pressed frame (same sprite pose). */
+    private _sampleClickClip(state: any, time: number): void {
+        if (!state || typeof state.setTime !== 'function') return;
+        state.setTime(time);
+        if (typeof state.sample === 'function') state.sample();
+    }
+
     // ── 帧更新 ──
 
     update(deltaTime: number) {
-        // 闲置提示：玩家长时间无操作时显示 clickNode（教程模式下由手势提示接管）
-        if (this._active) return;
+        if (this._active) {
+            if (this._indicatorTarget && this.uiManager?.targetIndicator?.node?.active) {
+                this._syncTargetIndicatorTransform(false);
+            }
+            return;
+        }
         if (this.gameOver) return;
+        const awaitingRewind = this.gameLogic?.isAwaitingTapRewind === true;
+        if (this._rewindTapShowing) {
+            const clickNode = this.uiManager?.clickNode;
+            if (!awaitingRewind || !clickNode?.isValid || !this._placeRewindTapHint(clickNode)) {
+                this.hideRewindTapHint();
+            }
+            return;
+        }
         if (this.isDragging || this._isClickNodeShowing) return;
 
         // 只在等待操作阶段显示闲置提示
         this._idleTimer += deltaTime;
         if (this._idleTimer >= this.idleShowDelay) {
-            this._showClickNode();
+            // A failed shot waits for a single tap, so show a tap (not the drag gesture).
+            if (awaitingRewind) this._showRewindTapHint();
+            else this._showClickNode();
         }
     }
 }

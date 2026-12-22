@@ -46,11 +46,26 @@ export interface HitEffectManagerConfig {
     subViewDuration: number;
 }
 
+/** 天梯（传递模式）配置 */
+export interface LadderConfig {
+    /** 每回合限时（秒） */
+    turnSeconds: number;
+    /** 每方同色硬币数量（含当前发射硬币） */
+    coinsPerColor: number;
+    /** AI 命中率 0..1 */
+    aiAccuracy: number;
+    /** AI 发射力度倍数 */
+    aiShotPower: number;
+    /** AI 出手前等待（秒） */
+    aiDelay: number;
+}
+
 /** 完整配置结构 */
 export interface GameConfig {
     gameLogic: GameLogicConfig;
     tableController: TableControllerConfig;
     hitEffectManager: HitEffectManagerConfig;
+    ladder?: LadderConfig;
 }
 
 /**
@@ -91,5 +106,10 @@ export class ConfigManager {
     /** 获取 HitEffectManager 配置 */
     static getHitEffectManagerConfig(): HitEffectManagerConfig | null {
         return ConfigManager._config?.hitEffectManager ?? null;
+    }
+
+    /** 获取天梯配置 */
+    static getLadderConfig(): LadderConfig | null {
+        return ConfigManager._config?.ladder ?? null;
     }
 }

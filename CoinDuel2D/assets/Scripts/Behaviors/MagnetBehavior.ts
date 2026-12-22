@@ -18,10 +18,15 @@ export class MagnetBehavior extends BehaviorBase {
     public exclusive = false;
 
     @property({ tooltip: '吸引範圍（像素，從硬幣中心算起）' })
-    public range = 128;
+    // Playtest-tuned (was 128 / 2000): at the old values a shot only curved enough
+    // to matter in a ~3° window, so the "magnets bend shots" lesson never read.
+    public range = 180;
 
     @property({ tooltip: '吸引力大小' })
-    public force = 2000;
+    public force = 10000;
+
+    /** Coins slower than this are left alone, so the board can always settle. */
+    private static readonly MIN_PULL_SPEED = 1;
 
     protected start(): void {
         //BehaviorVisual.startIdle(this.node, this.getVisualConfig());
@@ -49,6 +54,12 @@ export class MagnetBehavior extends BehaviorBase {
         const rangeSq = this.range * this.range;
         // 力 × dt = 這一幀的衝量，不同幀率下總推力一致
         const impulse = this.force * dt;
+        // Softlock fix: the pull has no reaction force, so a coin pressed against the
+        // magnet used to shove the pair across the table forever (~0.11 speed, above
+        // the settle threshold) and the shot never ended. Only bend coins that are
+        // still travelling and not already touching the magnet.
+        const touchSq = Math.pow(gl.coinRadius * 2 + 4, 2);
+        const movingSq = MagnetBehavior.MIN_PULL_SPEED * MagnetBehavior.MIN_PULL_SPEED;
 
         for (const coin of coins) {
             if (coin === this.node) continue;
@@ -61,6 +72,9 @@ export class MagnetBehavior extends BehaviorBase {
             const dy = center.y - pos.y;
             const distSq = dx * dx + dy * dy;
             if (distSq > rangeSq || distSq < 0.0001) continue;
+            if (distSq <= touchSq) continue;
+            const v = rb.linearVelocity;
+            if (v.x * v.x + v.y * v.y < movingSq) continue;
 
             const dist = Math.sqrt(distSq);
             rb.applyLinearImpulseToCenter(

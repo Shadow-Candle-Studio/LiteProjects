@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Vec2, Vec3, Prefab, instantiate, Camera, Sprite, SpriteFrame, RenderTexture, UITransform, Animation, Color, tween, RigidBody2D, ERigidBody2DType, ParticleSystem2D } from 'cc';
+import { _decorator, Component, Node, Vec2, Vec3, Prefab, instantiate, Camera, Sprite, SpriteFrame, RenderTexture, UITransform, Animation, Color, tween, Tween, RigidBody2D, ERigidBody2DType, ParticleSystem2D } from 'cc';
 import { GameLogic } from './GameLogic';
 import { CoinController } from './CoinController';
 import { EffectGoHelper } from './EffectGoHelper';
@@ -29,8 +29,9 @@ export class HitEffectManager extends Component {
     @property({ tooltip: "发射时播放蓄力完毕特效（effect_launch）" })
     public enableLaunchEffect: boolean = true;
 
-    @property({ tooltip: "发射后进入慢动作" })
-    public enableSlowMotion: boolean = true;
+    /** Off by default: slow-mo is reserved for Perfect clears so it stays special. */
+    @property({ tooltip: "发射后进入慢动作（建議關閉：慢動作只留給 Perfect）" })
+    public enableSlowMotion: boolean = false;
 
     @property({ tooltip: "发射后主镜头追踪发射硬币" })
     public enableLaunchTracking: boolean = true;
@@ -70,8 +71,18 @@ export class HitEffectManager extends Component {
     public launchAnimSpeed: number = 1;
 
     // ── 击中暂停 ──
-    @property({ tooltip: "击中暂停时长（秒）" })
+    /** Legacy fixed pause. Ignored when impact strength is known (see hitStopMinMs/MaxMs). */
+    @property({ tooltip: "击中暂停时长（秒，舊版固定值；有撞擊力度時改用下方 ms 區間）" })
     public hitPauseDuration: number = 0.01;
+
+    @property({ tooltip: "硬撞判定：相對速度 / 滿力速度 ≥ 此值才 hit-stop + 衝擊環 (0..1)" })
+    public hardHitThreshold: number = 0.38;
+
+    @property({ tooltip: "硬撞 hit-stop 最短 (ms)" })
+    public hitStopMinMs: number = 55;
+
+    @property({ tooltip: "硬撞 hit-stop 最長 (ms)，滿力時" })
+    public hitStopMaxMs: number = 125;
 
     // ── 击中粒子 ──
     @property({ type: Prefab, tooltip: "击中飞溅粒子预制体（particle_hit）" })
@@ -140,8 +151,16 @@ export class HitEffectManager extends Component {
     public shakeStartTime: number = 0;
     public shakeEndTime: number = 0;
     public shakeDir: Vec2 = new Vec2(1, 0);
+    /** Peak shake offset in px for the current shake (set per trigger). */
+    private _shakeAmplitude: number = 12;
     /** 上一幀已經加到相機上的震動。下一幀先扣掉，避免一次次疊加。 */
     private _shakeOffset: Vec2 = new Vec2();
+
+    // ── 撞击瞬间镜头冲击缩放（Anime Punch-Zoom）──
+    private _zoomPunchStart: number = 0;
+    private _zoomPunchEnd: number = 0;
+    private _zoomPunchFraction: number = 0;
+    private _zoomPunchApplied: number = 0;
 
     // ── 碰撞后追踪用 ──
     public isTrackingHitCoin: boolean = false;
@@ -236,12 +255,21 @@ export class HitEffectManager extends Component {
         // 发射追踪由 updateCamera 根据 enableLaunchTracking 控制
     }
 
-    /** 首次击中时调用，触发击中阶段特效 */
-    public onHit(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic): void {
+    /** 首次击中时调用，触发击中阶段特效。isFinisher = 最后一枚硬币的终结一击。 */
+    public onHit(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic, strength = -1, isFinisher = false): void {
         if (this.isHitPausing) return;
 
-        if (this.enableHitPause) {
-            this._doHitPause(hitPos, hitCoin, shotCoin, gl);
+        // Finisher always gets a dramatic 180ms freeze + post-freeze slow-mo regardless of speed.
+        if (isFinisher) {
+            this._doHitPause(hitPos, hitCoin, shotCoin, gl, 0.18, true);
+            return;
+        }
+
+        // strength < 0 = caller did not measure it: keep the legacy fixed pause.
+        const known = strength >= 0;
+        const hard = known && strength >= this.hardHitThreshold;
+        if (this.enableHitPause && (!known || hard)) {
+            this._doHitPause(hitPos, hitCoin, shotCoin, gl, known ? this.hitStopSeconds(strength) : this.hitPauseDuration, false);
         } else {
             // 无暂停，直接触发其他特效
             const dir = this._calcShakeDir(hitCoin, shotCoin);
@@ -324,6 +352,13 @@ export class HitEffectManager extends Component {
     }
 
     public cancelFoulReplay(): void {
+        const flashed = this._foulSprite;
+        if (flashed?.isValid) {
+            Tween.stopAllByTarget(flashed);
+            if (this._foulBase) flashed.color = this._foulBase;
+        }
+        this._foulSprite = null;
+        this._foulBase = null;
         if (!this._foulActive) return;
         this.unschedule(this._endFoulSlow);
         this.unschedule(this._finishFoulReplay);
@@ -345,10 +380,15 @@ export class HitEffectManager extends Component {
         done?.();
     };
 
+    private _foulSprite: Sprite | null = null;
+    private _foulBase: Color | null = null;
+
     private _flashFoulCoin(coin: Node | null): void {
         const sprite = coin?.isValid ? CoinController.getCoinSprite(coin) : null;
         if (!sprite) return;
         const base = sprite.color.clone();
+        this._foulSprite = sprite;
+        this._foulBase = base;
         tween(sprite)
             .to(0.12, { color: new Color(255, 30, 30, 255) })
             .to(0.12, { color: new Color(255, 255, 255, 255) })
@@ -482,6 +522,10 @@ export class HitEffectManager extends Component {
         isSlowMotion: boolean,
     ): void {
         this._clearShakeOffset(camNode);
+        if (this._zoomPunchApplied !== 0) {
+            camComp.orthoHeight += this._zoomPunchApplied;
+            this._zoomPunchApplied = 0;
+        }
 
         // ── 发射追踪 ──
         if (this.enableLaunchTracking && isSlowMotion && this._activeShotCoin?.isValid) {
@@ -522,13 +566,36 @@ export class HitEffectManager extends Component {
             const duration = this.shakeEndTime - this.shakeStartTime;
             if (elapsed < duration && duration > 0) {
                 const progress = elapsed / duration;
-                const amplitude = Math.sin(progress * Math.PI * 2) * 4 * (1 - progress);
-                this._shakeOffset.set(this.shakeDir.x * amplitude, this.shakeDir.y * amplitude);
+                // Snappy quadratic decay, ~3.5 fast cycles, plus a small perpendicular rattle: reads as a real thump on phones.
+                const decay = (1 - progress) * (1 - progress);
+                const main = Math.sin(progress * Math.PI * 2 * 3.5) * this._shakeAmplitude * decay;
+                const rattle = Math.cos(progress * Math.PI * 2 * 5.1) * this._shakeAmplitude * 0.32 * decay;
+                const dx = this.shakeDir.x;
+                const dy = this.shakeDir.y;
+                this._shakeOffset.set(dx * main - dy * rattle, dy * main + dx * rattle);
                 const pos = camNode.position;
                 camNode.setPosition(pos.x + this._shakeOffset.x, pos.y + this._shakeOffset.y, pos.z);
             } else {
                 this.isShaking = false;
+                this._shakeAmplitude = 0;
                 this._shakeOffset.set(0, 0);
+            }
+        }
+
+        // ── 撞击瞬间镜头冲击拉近（瞬间推进，快速弹回） ──
+        if (this._zoomPunchFraction > 0) {
+            const elapsed = Date.now() - this._zoomPunchStart;
+            const duration = this._zoomPunchEnd - this._zoomPunchStart;
+            if (elapsed < duration && duration > 0) {
+                const p = elapsed / duration;
+                // Snap in immediately (first 15%), then spring back out smoothly.
+                const env = p < 0.15 ? (p / 0.15) : Math.pow(1 - (p - 0.15) / 0.85, 2);
+                const delta = defaultOrthoHeight * this._zoomPunchFraction * env;
+                camComp.orthoHeight = Math.max(60, camComp.orthoHeight - delta);
+                this._zoomPunchApplied = delta;
+            } else {
+                this._zoomPunchFraction = 0;
+                this._zoomPunchApplied = 0;
             }
         }
     }
@@ -567,33 +634,86 @@ export class HitEffectManager extends Component {
     //  击中阶段特效
     // ══════════════════════════════════════════
 
+    /** Hit-stop length for a hard hit: lerp min..max ms over threshold..1. */
+    public hitStopSeconds(strength: number): number {
+        const span = Math.max(0.001, 1 - this.hardHitThreshold);
+        const k = Math.max(0, Math.min(1, (strength - this.hardHitThreshold) / span));
+        return (this.hitStopMinMs + (this.hitStopMaxMs - this.hitStopMinMs) * k) / 1000;
+    }
+
     /** 击中停顿 + 连锁特效 */
-    private _doHitPause(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic): void {
+    private _doHitPause(hitPos: Vec3, hitCoin: Node, shotCoin: Node | null, gl: GameLogic, pause: number, finisher = false): void {
         this.isHitPausing = true;
+        const dir = this._calcShakeDir(hitCoin, shotCoin);
 
         // 先播放撞击效果（按冲击方向旋转）
         if (this.enableHitParticle && this.hitParticlePrefab) {
-            this._spawnParticle(hitPos, this._calcShakeDir(hitCoin, shotCoin), gl);
+            this._spawnParticle(hitPos, dir, gl);
         }
 
         // 再暂停物理
         gl.setGameSpeed(0);
 
         if (this.enableHitShake) {
-            this._startShake(this.hitPauseDuration, this._calcShakeDir(hitCoin, shotCoin));
+            // Shake outlives the freeze a little so the release reads as recoil.
+            if (finisher) this._startShake(0.65, dir, 44);
+            else this._startShake(Math.max(0.2, pause * 3.0), dir, Math.min(32, 16 + pause * 140));
         }
         if (this.enableHitSubCamera) {
             this._showSubCamera(hitPos);
         }
 
-        this.scheduleOnce(() => {
-            this.isHitPausing = false;
-            gl.restoreSpeed();
+        this.unschedule(this._endHitPause);
+        this.unschedule(this._endFinisherSlowMo);
+        this._pauseTarget = { hitCoin, gl, finisher };
+        this.scheduleOnce(this._endHitPause, pause);
+    }
 
-            if (this.enableHitTracking) {
-                this._startTrackHitCoin(hitCoin);
-            }
-        }, this.hitPauseDuration);
+    private _pauseTarget: { hitCoin: Node; gl: GameLogic; finisher: boolean } | null = null;
+    private _finisherSlowMoGl: GameLogic | null = null;
+
+    /** True while post-freeze last-coin finisher slow-motion is playing. */
+    public get isFinisherSlowMo(): boolean {
+        return this._finisherSlowMoGl !== null;
+    }
+
+    /** Named so it can be unscheduled (rewind / round reset must not resume a stale pause). */
+    private _endHitPause = (): void => {
+        const t = this._pauseTarget;
+        this._pauseTarget = null;
+        this.isHitPausing = false;
+        if (!t) return;
+        if (t.finisher) {
+            // Dramatic anime slow-mo after the freeze releases, then snap back to 1.0x.
+            t.gl.setGameSpeed(0.28);
+            this._finisherSlowMoGl = t.gl;
+            this.unschedule(this._endFinisherSlowMo);
+            this.scheduleOnce(this._endFinisherSlowMo, 0.5);
+        } else {
+            t.gl.restoreSpeed();
+        }
+        if (this.enableHitTracking && t.hitCoin.isValid) {
+            this._startTrackHitCoin(t.hitCoin);
+        }
+    };
+
+    private _endFinisherSlowMo = (): void => {
+        const gl = this._finisherSlowMoGl;
+        this._finisherSlowMoGl = null;
+        gl?.restoreSpeed();
+    };
+
+    /** Cancel a pending hit-stop and drop shake (call on rewind / new round). */
+    public cancelHitStop(): void {
+        this.unschedule(this._endHitPause);
+        this.unschedule(this._endFinisherSlowMo);
+        if (this._pauseTarget) this._pauseTarget.gl.restoreSpeed();
+        if (this._finisherSlowMoGl) this._finisherSlowMoGl.restoreSpeed();
+        this._pauseTarget = null;
+        this._finisherSlowMoGl = null;
+        this.isHitPausing = false;
+        this.isShaking = false;
+        this._zoomPunchFraction = 0;
     }
 
     /** 生成飞溅粒子（按冲击方向旋转，默认朝上） */
@@ -641,16 +761,41 @@ export class HitEffectManager extends Component {
         return dir;
     }
 
-    /** 公开：触发一次方向性摄像机震动 */
-    public shakeCamera(duration: number, dir: Vec2): void {
-        this._startShake(duration, dir);
+    /** 公开：触发一次瞬间镜头拉近冲击（strength 0..1 → 拉近 3%..8%；>1 为终结技深拉近最高 15%） */
+    public punchZoom(strength: number): void {
+        const k = Math.max(0, Math.min(1.8, strength));
+        if (k < 0.3) return;
+        const frac = k > 1 ? Math.min(0.15, 0.08 + (k - 1) * 0.1) : (0.03 + k * 0.05);
+        if (frac < this._zoomPunchFraction) return;
+        const now = Date.now();
+        this._zoomPunchStart = now;
+        this._zoomPunchEnd = now + Math.round(k > 1 ? 480 : (170 + k * 90));
+        this._zoomPunchFraction = frac;
     }
 
-    private _startShake(duration: number, dir: Vec2): void {
+    /** 公开：触发一次方向性摄像机震动（amplitudePx 缺省时按时长自动缩放） */
+    public shakeCamera(duration: number, dir: Vec2, amplitudePx?: number): void {
+        this._startShake(duration, dir, amplitudePx);
+    }
+
+    private _startShake(duration: number, dir: Vec2, amplitudePx?: number): void {
+        const amp = amplitudePx !== undefined
+            ? Math.max(2, Math.min(48, amplitudePx))
+            : Math.min(30, Math.max(10, duration * 105));
+        const now = Date.now();
+        // A small nudge must not cut off a bigger shake that is still kicking.
+        if (this.isShaking && now < this.shakeEndTime) {
+            const total = Math.max(1, this.shakeEndTime - this.shakeStartTime);
+            const left = Math.max(0, 1 - (now - this.shakeStartTime) / total);
+            if (this._shakeAmplitude * left * left > amp) return;
+        }
         this.isShaking = true;
-        this.shakeStartTime = Date.now();
-        this.shakeEndTime = this.shakeStartTime + duration * 1000;
-        this.shakeDir.set(dir);
+        this.shakeStartTime = now;
+        this.shakeEndTime = now + Math.max(0.06, duration) * 1000;
+        this._shakeAmplitude = amp;
+        const len = dir.length();
+        if (len > 0.001) this.shakeDir.set(dir.x / len, dir.y / len);
+        else this.shakeDir.set(1, 0);
     }
 
     private _startTrackHitCoin(coin: Node): void {

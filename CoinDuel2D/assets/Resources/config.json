@@ -5,10 +5,10 @@
     "dragDecreaseSfx": "sounds/coin_drag.wav",
     "dragReleaseSfx": "sounds/drag_release.wav",
     "gameLogic": {
-        "coinRadius": 32,
-        "speedThreshold": 0.05,
-        "velocityFactor": 1,
-        "coinDamping": 4.5,
+        "coinRadius": 24,
+        "speedThreshold": 0.15,
+        "velocityFactor": 2.2,
+        "coinDamping": 3.4,
         "mudDamping": 20,
         "bombPushRadius": 512,
         "bombPushForce": 500000,
@@ -28,7 +28,7 @@
         "enableSlowMotion": false,
         "enableLaunchTracking": false,
         "enableHitPause": true,
-        "enableHitShake": false,
+        "enableHitShake": true,
         "enableHitParticle": true,
         "enableHitSubCamera": false,
         "enableHitTracking": false,
@@ -43,5 +43,12 @@
         "subViewWidth": 500,
         "subViewHeight": 500,
         "subViewDuration": 2
+    },
+    "ladder": {
+        "turnSeconds": 10,
+        "coinsPerColor": 4,
+        "aiAccuracy": 0.7,
+        "aiShotPower": 1,
+        "aiDelay": 0.7
     }
 }

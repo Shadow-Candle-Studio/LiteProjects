@@ -1,0 +1,99 @@
+{
+  "version": 1,
+  "memes": [
+    {
+      "id": "maodie_cat_01",
+      "name": "耄耋貓 · 老花眼",
+      "rarity": "Common",
+      "coinTextureUrl": "textures/maodie_cat_01.png",
+      "fullMemeArtUrl": "textures/maodie_cat_01.png",
+      "sfx": {
+        "onLaunch": "shot",
+        "onHit": "sounds/sfx_coin_meme1",
+        "onAbility": "sounds/collision_wall",
+        "onPerfect": "sounds/coin",
+        "onUnlock": "sounds/sfx_coin_meme1"
+      },
+      "sfxPitch": 0.9,
+      "sfxCaption": "喵～定住！",
+      "vfx": {
+        "onAbility": "spark",
+        "onPerfect": "confetti",
+        "shake": 0.25
+      },
+      "ability": {
+        "type": "freeze",
+        "params": {
+          "freezeMs": 1200,
+          "radiusScale": 1.15
+        }
+      },
+      "loreDescription": "鄰居家的老貓。眼鏡滑到鼻尖、鬍子比我的人生規劃還長。被牠撞到的硬幣會僵在原地三秒——不是能力，是牠開始講古。",
+      "unlockCondition": "starter",
+      "hint": "樓下那隻總在曬太陽的老貓"
+    },
+    {
+      "id": "meme_02",
+      "name": "深夜加班蛙",
+      "rarity": "Rare",
+      "coinTextureUrl": "textures/meme_02.png",
+      "fullMemeArtUrl": "textures/meme_02.png",
+      "sfx": {
+        "onLaunch": "shot",
+        "onHit": "sounds/sfx_coin_meme2",
+        "onAbility": "sounds/drag_release",
+        "onPerfect": "sounds/secondary_collision",
+        "onUnlock": "sounds/drag_release"
+      },
+      "sfxPitch": 1.5,
+      "sfxCaption": "咻——！",
+      "vfx": {
+        "onAbility": "burst",
+        "onPerfect": "shockwave",
+        "shake": 0.4
+      },
+      "ability": {
+        "type": "flash",
+        "params": {
+          "teleportDistance": 140,
+          "afterimageMs": 260
+        }
+      },
+      "loreDescription": "凌晨三點的除錯現場。牠撞到什麼就瞬間彈開，不是反應快——是根本不敢直視那個 bug。留下的殘影是牠的焦慮具象化。",
+      "unlockCondition": "gacha_pool",
+      "hint": "凌晨三點還在螢幕前的那位"
+    },
+    {
+      "id": "bomb",
+      "name": "爆炸金幣 · 年終獎",
+      "rarity": "Epic",
+      "coinTextureUrl": "textures/bomb.png",
+      "fullMemeArtUrl": "textures/coin_bomb.png",
+      "sfx": {
+        "onLaunch": "shot",
+        "onHit": "sounds/collision_coin",
+        "onAbility": "sounds/bomb",
+        "onPerfect": "sounds/bomb",
+        "onUnlock": "sounds/bomb"
+      },
+      "sfxPitch": 1.0,
+      "sfxCaption": "轟！！",
+      "vfx": {
+        "onAbility": "shockwave",
+        "onPerfect": "confetti",
+        "shake": 0.85
+      },
+      "ability": {
+        "type": "custom",
+        "params": {
+          "behaviorId": "BombBehavior",
+          "force": 900,
+          "radius": 190
+        }
+      },
+      "loreDescription": "一年一度的那個下午。所有人圍在會議室，看著這枚硬幣亮起來然後把周圍的期待一次炸光。威力與失望成正比。",
+      "unlockCondition": "gacha_pool",
+      "hint": "一年只出現一次的那筆錢"
+    }
+  ]
+}

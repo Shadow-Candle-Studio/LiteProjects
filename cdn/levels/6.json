@@ -2,11 +2,41 @@
     "id": 6,
     "width": 800,
     "height": 600,
-    "wall": { "thickness": 64 },
+    "wall": {
+        "thickness": 64
+    },
     "coins": [
-        { "type": "coin", "class": 1, "canshot": true, "x": -200, "y": 180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 200, "y": 180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 0, "y": -100 },
-        { "type": "block", "x": 0, "y": 60, "shape": "circle", "radius": 48 }
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "x": -260,
+            "y": 0
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": -20,
+            "y": 0,
+            "memeId": "maodie_cat_01",
+            "behaviors": [
+                "FreezeBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 80,
+            "y": 60
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": false,
+            "x": 80,
+            "y": -60
+        }
     ]
 }

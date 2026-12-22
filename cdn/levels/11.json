@@ -2,12 +2,28 @@
     "id": 11,
     "width": 800,
     "height": 600,
-    "wall": { "thickness": 64 },
+    "wall": {
+        "thickness": 64
+    },
     "coins": [
-        { "type": "coin", "class": 1, "canshot": true, "x": -220, "y": 180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 220, "y": 180 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 0, "y": -120 },
-        { "type": "block", "x": 0, "y": 60, "shape": "circle", "radius": 48 },
-        { "type": "mud", "x": -160, "y": -40, "shape": "circle", "radius": 48, "friction": 0.5 }
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "x": -250,
+            "y": 0
+        },
+        {
+            "type": "decoy",
+            "x": 0,
+            "y": 0
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "x": 230,
+            "y": 0
+        }
     ]
 }

@@ -2,6 +2,8 @@ import { _decorator, Button, Component, director, Node, Label } from 'cc';
 import { UIMessageBox } from '../UI/UIMessageBox';
 import { SoundManager } from '../SoundManager';
 import { I18n } from '../I18n';
+import { UITweens } from '../UI/UITweens';
+import { ScreenFit } from '../UI/ScreenFit';
 const { ccclass, property } = _decorator;
 
 @ccclass('PVPScene')
@@ -16,6 +18,7 @@ export class PVPScene extends Component {
     public messageBox: UIMessageBox | null = null;
 
     onLoad() {
+        ScreenFit.install();
         this.btnMatch.node.on(Button.EventType.CLICK, () => {
             console.log('Match button clicked');
         }, this);
@@ -31,7 +34,7 @@ export class PVPScene extends Component {
         I18n.init(() => {
             this._translateLabels();
             this.messageBox.open(I18n.t('pvp_not_supported'), () => {
-                director.loadScene('main');
+                UITweens.coinWipe(this.node, () => director.loadScene('main'));
             });
         });
         SoundManager.instance?.stopBGM();

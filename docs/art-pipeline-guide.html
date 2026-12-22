@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>CoinDuel 美術管線 — 說明書</title>
+<style>
+  @page { size: A4; margin: 16mm 14mm 18mm; }
+  * { box-sizing: border-box; }
+  body {
+    font: 10.5pt/1.65 "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", sans-serif;
+    color: #1c1c22; margin: 0;
+  }
+  h1 { font-size: 20pt; margin: 0 0 4px; letter-spacing: .3px; }
+  .sub { color: #6b6b7a; font-size: 9.5pt; margin-bottom: 18px; }
+  h2 {
+    font-size: 13pt; margin: 22px 0 8px; padding-bottom: 5px;
+    border-bottom: 1.5px solid #d8d9e4; page-break-after: avoid;
+  }
+  h3 { font-size: 11pt; margin: 14px 0 5px; page-break-after: avoid; }
+  p { margin: 0 0 8px; }
+  ul, ol { margin: 0 0 9px; padding-left: 20px; }
+  li { margin-bottom: 3px; }
+  code {
+    font: 9pt Consolas, monospace; background: #f1f2f7;
+    padding: 1px 4px; border-radius: 3px;
+  }
+  pre {
+    font: 8.8pt Consolas, monospace; background: #f6f7fb; border: 1px solid #e2e3ed;
+    padding: 9px 11px; border-radius: 5px; overflow-x: auto; margin: 0 0 10px;
+    line-height: 1.5; page-break-inside: avoid;
+  }
+  table { border-collapse: collapse; width: 100%; margin: 0 0 11px; font-size: 9.3pt; }
+  th, td { border: 1px solid #dcdee9; padding: 5px 8px; text-align: left; vertical-align: top; }
+  th { background: #f2f3f9; font-weight: 700; }
+  .warn {
+    background: #fff8e6; border-left: 3px solid #e6a700;
+    padding: 9px 12px; margin: 0 0 11px; border-radius: 0 4px 4px 0; font-size: 9.6pt;
+  }
+  .danger {
+    background: #fdecec; border-left: 3px solid #d64545;
+    padding: 9px 12px; margin: 0 0 11px; border-radius: 0 4px 4px 0; font-size: 9.6pt;
+  }
+  .ok {
+    background: #eaf7ee; border-left: 3px solid #2e9e5b;
+    padding: 9px 12px; margin: 0 0 11px; border-radius: 0 4px 4px 0; font-size: 9.6pt;
+  }
+  .flow {
+    font: 9pt Consolas, monospace; background: #f6f7fb; border: 1px solid #e2e3ed;
+    padding: 11px; border-radius: 5px; margin: 0 0 11px; line-height: 1.75;
+    page-break-inside: avoid;
+  }
+  .pagebreak { page-break-before: always; }
+  footer {
+    position: fixed; bottom: -12mm; left: 0; right: 0;
+    font-size: 8pt; color: #9a9aab; text-align: center;
+  }
+  .toc { background: #f6f7fb; border-radius: 6px; padding: 12px 16px; margin-bottom: 16px; }
+  .toc ol { margin: 0; padding-left: 18px; font-size: 9.8pt; }
+  .tag {
+    display: inline-block; background: #eef0fb; color: #4353a8;
+    font-size: 8pt; padding: 1px 7px; border-radius: 9px; margin-left: 6px;
+    vertical-align: middle;
+  }
+</style>
+</head>
+<body>
+
+<footer>CoinDuel 美術管線說明書</footer>
+
+<h1>CoinDuel 美術管線</h1>
+<div class="sub">HITL（人在迴路）半自動 2D 美術生產線 · 說明書</div>
+
+<div class="toc">
+<strong>目錄</strong>
+<ol>
+  <li>這套系統在做什麼</li>
+  <li>系統怎麼組成</li>
+  <li>日常怎麼用（美術人員）</li>
+  <li>一次完整流程長什麼樣</li>
+  <li>換 Google Drive 資料夾 / 帳號 / 共享雲端</li>
+  <li>既有資產怎麼遷移</li>
+  <li>常見錯誤對照表</li>
+</ol>
+</div>
+
+<h2>1. 這套系統在做什麼</h2>
+
+<p>公司的 AI 繪圖工具<strong>沒有 API</strong>，只能由人貼上提示詞、手動上傳圖片。所以流程無法全自動 ——
+這套系統自動化的是<strong>「人交圖之後」的全部工作</strong>。</p>
+
+<p>美術把生成好的 PNG 丟進 Google Drive 一個資料夾，之後的事情全部自動：</p>
+
+<ul>
+  <li><strong>去白背景</strong> —— 變成透明 PNG，保留黑色描邊與內部高光</li>
+  <li><strong>品質檢查</strong> —— 用像素數學判斷尺寸、填充率、置中、是否被切邊</li>
+  <li><strong>加立體感</strong> —— 統一的內斜角 + 右下方柔和陰影，讓所有素材看起來像同一套</li>
+  <li><strong>歸檔與回報</strong> —— 合格放進 approved 資料夾，不合格移進 rejected，並把結果寫回 Google 表格</li>
+</ul>
+
+<div class="ok">
+<strong>關鍵設計：</strong>判定標準（尺寸、填充率上下限）寫在 Google 表格裡，不在程式碼裡。
+想改標準就改表格，不用改程式。
+</div>
+
+<h2>2. 系統怎麼組成</h2>
+
+<table>
+<tr><th style="width:22%">元件</th><th style="width:20%">角色</th><th>做什麼</th></tr>
+<tr>
+  <td><strong>Google 表格</strong><br><code>CoinDuel_Asset_Pipeline</code></td>
+  <td>大腦 / 總帳</td>
+  <td>兩個工作表：<code>Asset_Tasks</code> 記錄每個素材要做什麼、目前狀態；
+      <code>Style_Rules</code> 記錄每種素材類型的規格與判定門檻。</td>
+</tr>
+<tr>
+  <td><strong>n8n</strong><br>（雲端工作流）</td>
+  <td>調度中心</td>
+  <td>監看 Drive 資料夾、查表格拿到規格、把圖送去處理服務、依結果分流、把狀態寫回表格。</td>
+</tr>
+<tr>
+  <td><strong>Python 處理服務</strong><br><code>serve.py</code></td>
+  <td>實際幹活</td>
+  <td>去背、品質檢查、加陰影斜角。跑在你自己電腦上。</td>
+</tr>
+<tr>
+  <td><strong>ngrok 通道</strong></td>
+  <td>橋樑</td>
+  <td>把「你電腦上的服務」變成一個固定網址，讓雲端的 n8n 能呼叫它。
+      n8n 雲端基於安全理由禁止直連 <code>127.0.0.1</code>。</td>
+</tr>
+</table>
+
+<h3>資料夾結構</h3>
+<pre>我的雲端硬碟/
+├── 01_Raw_Upload/              ← 美術只碰這個資料夾
+│   └── coin_gold_01.png
+├── 02_Approved_Assets/         ← 合格品（成品）
+│   ├── classic/
+│   ├── bakery/
+│   └── cyber/
+└── 99_Rejected/                ← 不合格品（原檔被移過來）</pre>
+
+<div class="warn">
+<strong>重要：</strong><code>02_Approved_Assets</code> 必須跟 <code>01_Raw_Upload</code> <strong>平級</strong>，
+不能放在它裡面。放進去的話，成品會被觸發器當成新上傳，造成重複處理。
+</div>
+
+<h2>3. 日常怎麼用（美術人員）</h2>
+
+<p>美術人員只需要做三件事，完全不用打開 n8n 或任何程式。</p>
+
+<h3>步驟一：從表格拿提示詞</h3>
+<ol>
+  <li>打開 Google 表格 <code>Asset_Tasks</code> 工作表</li>
+  <li>篩選 <code>status</code> = <code>Pending</code>，挑一個還沒做的</li>
+  <li>複製 <code>final_prompt</code> 整欄的內容（表格已自動組合好規格＋風格＋參考圖說明）</li>
+  <li>下載該列的 <code>ref_image</code> 參考圖</li>
+</ol>
+
+<h3>步驟二：生成圖片</h3>
+<ol>
+  <li>打開公司的 AI 繪圖工具</li>
+  <li>上傳剛才下載的參考圖</li>
+  <li>貼上 <code>final_prompt</code>，生成</li>
+</ol>
+
+<h3>步驟三：丟進 Drive</h3>
+<ol>
+  <li>下載生成結果</li>
+  <li><strong>重新命名成 <code>&lt;asset_id&gt;.png</code></strong>　例如 <code>coin_gold_01.png</code></li>
+  <li>上傳到 <code>01_Raw_Upload</code></li>
+  <li>等 1～2 分鐘，回去看表格的 <code>status</code></li>
+</ol>
+
+<table>
+<tr><th style="width:16%">status</th><th>意思</th><th>下一步</th></tr>
+<tr><td><strong>Done</strong></td><td>通過了</td><td>打開 <code>output_url</code> 看一下成品，完成</td></tr>
+<tr><td><strong>Retry</strong></td><td>沒通過</td><td>讀 <code>error_reason</code>，只改那一件事，重新生成</td></tr>
+</table>
+
+<h3>檔名就是契約</h3>
+<div class="danger">
+檔名<strong>必須</strong>和表格 <code>asset_id</code> 完全一致。<br>
+<code>coin_gold_01.png</code> → 表格裡 <code>asset_id = coin_gold_01</code> 那一列。<br>
+名字對不上 → 系統直接跳過，不處理。
+</div>
+
+<p>可用字元：英文字母、數字、底線 <code>_</code>、連字號 <code>-</code>。<strong>不能有空格</strong>。</p>
+
+<h2>4. 一次完整流程長什麼樣</h2>
+
+<div class="flow">美術上傳 01_Raw_Upload/coin_gold_01.png
+        ↓
+n8n 觸發（每分鐘檢查一次）
+        ↓
+解析檔名 → coin_gold_01
+        ↓
+查表格 → 找到規格：1024×1024、填充率 73%–83%
+        ↓
+把圖送去 Python 服務（經 ngrok 通道）
+        ↓
+去背 → 品質檢查 → 加立體感
+        ↓
+   ┌────┴────┐
+合格          不合格
+   ↓            ↓
+02_Approved_  99_Rejected/
+Assets/classic/   （原檔移到這裡）
+   ↓            ↓
+status=Done    status=Retry
+error_reason   error_reason
+留空           = 「填充率 4.5% 低於 73% 下限」</div>
+
+<h3>實際判定數字</h3>
+<table>
+<tr><th>檢查項目</th><th>合格條件</th><th>不合格時的訊息範例</th></tr>
+<tr><td>填充率</td><td>73% – 83%</td><td>Fill ratio 4.5% is below 73% minimum</td></tr>
+<tr><td>寬高比</td><td>1:1（±2%）</td><td>Aspect ratio 1024x768 (1.333) is not 1.000</td></tr>
+<tr><td>置中</td><td>偏移 &lt; 6%</td><td>Subject off-centre (dx=+12.0%, dy=0.0%)</td></tr>
+<tr><td>切邊</td><td>四邊覆蓋率 &lt; 25%</td><td>Subject clipped at canvas edge: left (38%)</td></tr>
+</table>
+
+<div class="ok">
+<strong>為什麼是 73%–83%？</strong>一個完美內切圓的填充率是 π/4 ≈ 78.5%。
+所以 78.5% 是幾何上限，不是「畫太小」。這個區間讓主體夠大又不貼邊。
+</div>
+
+<h2>5. 換 Google Drive 資料夾 / 帳號 / 共享雲端</h2>
+
+<h3>5.1 只換資料夾（同一個 Google 帳號）</h3>
+<p>改 <strong>三個地方</strong>，都在 n8n 的 <code>Config</code> 節點和 Drive 觸發器裡。</p>
+
+<table>
+<tr><th style="width:26%">改什麼</th><th style="width:30%">在哪裡</th><th>填什麼</th></tr>
+<tr>
+  <td>監看哪個上傳夾</td>
+  <td><code>Drive: Raw Upload</code> → <strong>Folder to Watch</strong></td>
+  <td>從下拉選單<strong>選</strong>，不要手打</td>
+</tr>
+<tr>
+  <td>合格品放哪</td>
+  <td><code>Config</code> → <code>themeFolders</code></td>
+  <td><code>{"classic":"&lt;ID&gt;","bakery":"&lt;ID&gt;","cyber":"&lt;ID&gt;"}</code></td>
+</tr>
+<tr>
+  <td>不合格品放哪</td>
+  <td><code>Config</code> → <code>rejectedFolderId</code></td>
+  <td><code>99_Rejected</code> 的資料夾 ID</td>
+</tr>
+</table>
+
+<h3>資料夾 ID 怎麼拿</h3>
+<p>用瀏覽器打開那個資料夾，看網址：</p>
+<pre>https://drive.google.com/drive/folders/1rKZ9rq5EUlOBRE9jhp6X-CYehIrhRNPw
+                                        └────────── 這串就是 ID ──────────┘</pre>
+
+<div class="warn">
+<code>themeFolders</code> 是 JSON 格式，必須用<strong>雙引號</strong>，
+而且要保留全部三個 key（暫時不用就留空字串）。<br>
+範例：<code>{"classic":"1AbC...","bakery":"","cyber":""}</code>
+</div>
+
+<h3>5.2 換 Google 帳號</h3>
+<p>比換資料夾麻煩，<strong>8 個節點都要重連 OAuth2</strong>：</p>
+<ul>
+  <li>4 個 Google Drive 節點（觸發、下載、上傳、移動）</li>
+  <li>4 個 Google Sheets 節點（讀任務、讀規則、寫 Done、寫 Retry）</li>
+</ul>
+
+<div class="danger">
+換帳號後，<strong>舊表格的連結會失效</strong>，除非原帳號把表格分享給新帳號。<br>
+建議：先在新帳號重新建立表格，再改 <code>Config.sheetId</code>。
+</div>
+
+<h3>5.3 換到共享雲端（Shared Drive）</h3>
+<p>除了重連憑據，還要改 <code>driveId</code>：</p>
+<pre>目前： "driveId": { "value": "My Drive" }
+共享： "driveId": { "value": "&lt;共享雲端的 ID&gt;" }</pre>
+<p>不改的話，節點會去「我的雲端硬碟」找，找不到共享雲端裡的資料夾。</p>
+<p>Drive、Sheets 相關節點都要一起改，共 8 處。</p>
+
+<h3>5.4 換處理服務的網址</h3>
+<p>如果換電腦或換 ngrok 帳號，只要改一個地方：</p>
+<pre>Config → pipelineUrl = https://easeful-choosy-daintily.ngrok-free.dev/run</pre>
+
+<div class="ok">
+<strong>網址不會再變了。</strong>我們已改用 ngrok 的固定網域（free static domain），
+重開機、重啟服務，網址都一樣，<code>pipelineUrl</code> 不需要再改。<br>
+目前的固定網址就是上面那一串，末尾一定要有 <code>/run</code>。
+</div>
+
+<h2>6. 既有資產怎麼遷移</h2>
+
+<h3>6.1 先分清「移動」和「複製」</h3>
+
+<table>
+<tr><th style="width:14%">方式</th><th style="width:26%">檔案 ID</th><th>對表格 <code>output_url</code> 的影響</th></tr>
+<tr>
+  <td><strong>移動</strong><br>（推薦）</td>
+  <td><strong>不變</strong></td>
+  <td>舊連結<strong>繼續有效</strong>，什麼都不用改</td>
+</tr>
+<tr>
+  <td>複製</td>
+  <td>產生<strong>新 ID</strong></td>
+  <td>舊連結全部指向舊檔案，<code>output_url</code> 要重寫</td>
+</tr>
+</table>
+
+<p>移動方法：右鍵點檔案 → <strong>整理</strong> → <strong>移至</strong> → 選目標資料夾。</p>
+
+<h3>6.2 絕對不要做的事</h3>
+<div class="danger">
+<strong>不要把既有檔案移進 <code>01_Raw_Upload</code>。</strong><br><br>
+Drive 會把「新移進來的檔案」當成新上傳事件上報，觸發器<strong>立刻開跑</strong>，
+整批重新處理一次。<br><br>
+唯一的防護是：表格裡 <code>status = Done</code> 的列會被跳過（前提是
+<code>reprocessDone = false</code>）。但 <code>Retry</code> 的列會被重新處理。<br><br>
+如果只是要存檔，放到 <code>01_Raw_Upload</code> 以外的任何地方。
+</div>
+
+<h3>6.3 建議的遷移順序</h3>
+
+<p><strong>第 1 步 —— 在新 Drive 建好目錄</strong></p>
+<pre>01_Raw_Upload/
+02_Approved_Assets/
+    ├── classic/
+    ├── bakery/
+    └── cyber/
+99_Rejected/</pre>
+
+<p><strong>第 2 步 —— 遷移已通過的資產</strong></p>
+<p>把既有成品<strong>移動</strong>到 <code>02_Approved_Assets/&lt;主題&gt;/</code>。
+用移動，不要用複製，這樣表格連結不會失效。</p>
+
+<p><strong>第 3 步 —— 複製表格</strong></p>
+<p>在 Google 表格選「檔案 → 建立副本」，把副本放到新的 Drive。
+然後改 <code>Config.sheetId</code> 為新表格的 ID。</p>
+
+<p><strong>第 4 步 —— 改三個設定</strong></p>
+<p>見第 5.1 節：觸發器資料夾、<code>themeFolders</code>、<code>rejectedFolderId</code>。</p>
+
+<p><strong>第 5 步 —— 重連憑據</strong></p>
+<p>如果換了帳號，8 個節點都要重新連。</p>
+
+<p><strong>第 6 步 —— 測試兩條路徑</strong></p>
+<p>拿一張合格圖跑一次（確認 Done），再拿一張故意畫小的跑一次（確認 Retry）。</p>
+
+<div class="warn">
+<strong>容易漏的一點：</strong><code>themeFolders</code> 裡的 key 必須和
+<code>Asset_Tasks</code> 表格 <code>theme</code> 欄的值對上（大小寫不拘），
+而且 <code>02_Approved_Assets</code> 底下必須真的有那個資料夾。<br>
+否則會報：<code>No Drive folder id configured for theme 'classic'.</code>
+</div>
+
+<h3>6.4 遷移檢查清單</h3>
+<table>
+<tr><th style="width:8%">✓</th><th>項目</th></tr>
+<tr><td>☐</td><td><code>02_Approved_Assets</code> 和 <code>01_Raw_Upload</code> 平級（不是放在裡面）</td></tr>
+<tr><td>☐</td><td>主題子資料夾（classic / bakery / cyber）都建好了</td></tr>
+<tr><td>☐</td><td>既有成品用<strong>移動</strong>而非複製</td></tr>
+<tr><td>☐</td><td>沒有任何檔案被移進 <code>01_Raw_Upload</code></td></tr>
+<tr><td>☐</td><td><code>Config.sheetId</code> 指向新表格</td></tr>
+<tr><td>☐</td><td><code>Config.themeFolders</code> 三個 key 都填了</td></tr>
+<tr><td>☐</td><td><code>Config.rejectedFolderId</code> 填了</td></tr>
+<tr><td>☐</td><td>Drive 觸發器的資料夾是下拉選的，不是手打的</td></tr>
+<tr><td>☐</td><td>8 個 Drive / Sheets 節點都有憑據</td></tr>
+<tr><td>☐</td><td>合格圖測試 → Done</td></tr>
+<tr><td>☐</td><td>不合格圖測試 → Retry 且有具體原因</td></tr>
+</table>
+
+<h2>7. 常見錯誤對照表</h2>
+
+<table>
+<tr><th style="width:38%">error_reason / 錯誤訊息</th><th>原因與解法</th></tr>
+<tr>
+  <td><code>Fill ratio 4.5% is below 73% minimum</code></td>
+  <td>主體太小。提示詞加「filling most of the frame」，或把主體畫大。</td>
+</tr>
+<tr>
+  <td><code>Fill ratio 95% is above 83% maximum</code></td>
+  <td>主體太大貼邊。加「centered, with margin around it」。</td>
+</tr>
+<tr>
+  <td><code>Subject clipped at canvas edge</code></td>
+  <td>主體被畫布切到。加「centered and not cropped」。</td>
+</tr>
+<tr>
+  <td><code>Subject off-centre</code></td>
+  <td>主體偏位。加「centered composition」。</td>
+</tr>
+<tr>
+  <td><code>Aspect ratio ... is not 1.000</code></td>
+  <td>生成器的輸出尺寸不對。檢查是否設成 1:1、1024×1024。</td>
+</tr>
+<tr>
+  <td><code>No Drive folder id configured for theme 'x'</code></td>
+  <td><code>Config.themeFolders</code> 少了那個 theme 的 ID，或資料夾沒建。</td>
+</tr>
+<tr>
+  <td><code>asset_id 'x' not found in Asset_Tasks</code></td>
+  <td>檔名和表格對不上。檢查是否拼錯、有沒有空格。</td>
+</tr>
+<tr>
+  <td>HTTP 節點回 <code>401</code></td>
+  <td>憑據裡的 token 和服務的 <code>--token</code> 不一致。</td>
+</tr>
+<tr>
+  <td><code>Credential not selected</code></td>
+  <td>HTTP 節點沒選 Bearer Auth 憑據。</td>
+</tr>
+<tr>
+  <td>連線失敗 / 域名解析失敗</td>
+  <td>服務或 ngrok 通道沒在跑。重跑 <code>start.ps1</code>。</td>
+</tr>
+<tr>
+  <td><code>The endpoint ... is already online</code></td>
+  <td>ngrok 通道已經在跑了，不需要再開一個。</td>
+</tr>
+</table>
+
+<h3>每天開工前</h3>
+<div class="flow">cd "&lt;專案資料夾&gt;"
+.\tools\art_pipeline\start.ps1</div>
+<p>這會啟動處理服務 + ngrok 通道。<strong>兩個視窗都不要關</strong>，關了 n8n 就呼叫不到。</p>
+<p>網址<strong>不會變</strong>，所以 <code>pipelineUrl</code> 不需要再改。</p>
+
+<div class="ok">
+<strong>還有一個純網頁的檢查工具</strong>，不用安裝任何東西、不會上傳圖片：<br>
+<code>https://meyyds34555343.github.io/LiteProjects/art-checker.html</code><br>
+拖一張 PNG 進去，立刻知道合不合格、不合格該怎麼改。適合在丟進 Drive 之前先自我檢查。
+</div>
+
+</body>
+</html>

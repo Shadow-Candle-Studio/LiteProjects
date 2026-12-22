@@ -36,6 +36,8 @@ export interface StageDragStep {
     target: number;
     /** Marks the last guided drag so the tutorial ends on success. */
     final?: boolean;
+    /** Live-update banner with Cyan / Yellow / Orange power feedback while dragging. */
+    powerFeedback?: boolean;
 }
 
 export interface StageTutorial {
@@ -58,6 +60,47 @@ export interface CampaignStageConfig {
     stars: StageStarRule;
     /** Beginner tutorial; only present on the first four stages. */
     tutorial?: StageTutorial;
+    /**
+     * Coin abilities this stage introduces for the first time. Each gets a short
+     * callout on its first coin before play (tap or wait to continue).
+     */
+    introduces?: CoinAbilityKind[];
+}
+
+/** Abilities a campaign coin can carry, in the order the campaign teaches them. */
+export type CoinAbilityKind = 'freeze' | 'flash' | 'decoy' | 'knockback' | 'magnet';
+
+/**
+ * Star rule from the combo maths: k shots score 1 + 1.5 + 2·(k−2) when none
+ * miss. Two stars = cleared with at least one combo; three = zero misses.
+ */
+function starsForShots(shots: number): StageStarRule {
+    const max = shots <= 1 ? 1 : 2.5 + 2 * (shots - 2);
+    return { two: shots + 0.5, three: max };
+}
+
+/** Stage name i18n key for the ability chapters (5..20). */
+function chapterStage(id: number, shots: number, introduces?: CoinAbilityKind[]): CampaignStageConfig {
+    return {
+        id,
+        file: `${id}.json`,
+        nameKey: `stage_${id}_name`,
+        win: { type: 'CLEAR_ALL' },
+        stars: starsForShots(shots),
+        introduces,
+    };
+}
+
+/** Which ability a level item carries (memeId or behavior list), or null for a plain coin. */
+export function abilityOfLevelItem(item: { type: string; memeId?: string; behaviors?: string[] }): CoinAbilityKind | null {
+    if (item.type === 'decoy') return 'decoy';
+    if (item.type !== 'coin') return null;
+    const b = item.behaviors ?? [];
+    if (b.indexOf('FreezeBehavior') >= 0 || item.memeId === 'maodie_cat_01') return 'freeze';
+    if (b.indexOf('FlashStepBehavior') >= 0) return 'flash';
+    if (b.indexOf('KnockbackBehavior') >= 0) return 'knockback';
+    if (b.indexOf('MagnetBehavior') >= 0) return 'magnet';
+    return null;
 }
 
 /** Number of stages that carry the beginner tutorial. */
@@ -82,8 +125,8 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
             drags: [
                 // After a successful hit the struck coin becomes the next shooter,
                 // so guided drags always chain target -> next target.
-                { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1 },
-                { hintKey: 'tutorial_l1_drag_b', source: 1, target: 2, final: true },
+                { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1, powerFeedback: true },
+                { hintKey: 'tutorial_l1_drag_b', source: 1, target: 2, final: true, powerFeedback: true },
             ],
         },
     },
@@ -139,6 +182,29 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
             ],
         },
     },
+
+    // ── Chapter 2 · 冰凍貓 Freeze: hitting it stops your shot dead; as a shooter it parks its target.
+    chapterStage(5, 2, ['freeze']),
+    chapterStage(6, 3),
+    chapterStage(7, 4),
+    chapterStage(8, 3),
+    // ── Chapter 3 · 閃身 Flash: it jumps aside — never line a coin up behind it.
+    chapterStage(9, 2, ['flash']),
+    chapterStage(10, 4),
+    // ── 假幣 Decoy: full power passes through it; a soft shot hits it.
+    chapterStage(11, 2, ['decoy']),
+    chapterStage(12, 4),
+    // ── Chapter 4 · 擊退 Knockback: it fires your shooter straight back.
+    chapterStage(13, 2, ['knockback']),
+    chapterStage(14, 4),
+    // ── 磁鐵 Magnet: it bends nearby shots toward itself.
+    chapterStage(15, 2, ['magnet']),
+    chapterStage(16, 3),
+    // ── Chapter 5 · Finale: every ability, plus blockers and mud.
+    chapterStage(17, 4),
+    chapterStage(18, 5),
+    chapterStage(19, 4),
+    chapterStage(20, 6),
 ];
 
 const STAGE_MAP: Record<number, CampaignStageConfig> = (() => {

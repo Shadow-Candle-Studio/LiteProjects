@@ -1,10 +1,14 @@
-import { _decorator, assetManager, AudioSource, Component, instantiate, Node, Prefab, Input, input, KeyCode, EventKeyboard, UITransform, CircleCollider2D, resources, SpriteFrame, AudioClip, Color, director, Label } from 'cc';
+import { _decorator, assetManager, AudioSource, Component, Graphics, instantiate, Node, Prefab, Input, input, KeyCode, EventKeyboard, UITransform, CircleCollider2D, resources, SpriteFrame, AudioClip, Color, director, Label, RigidBody2D, Tween, screen, view, Widget, Vec2, Vec3 } from 'cc';
 import { BombCoinMarker } from '../BombCoinMarker';
 import { I18n } from '../I18n';
 import { RoundManager } from '../RoundManager';
 import { GameLogic } from '../GameLogic';
 import { UIManager } from '../UIManager';
 import { TableController } from '../TableController';
+import { MemeBackdrop } from '../UI/MemeBackdrop';
+import { DvdBackdrop } from '../UI/DvdBackdrop';
+import { LevelGuideHUD } from '../UI/LevelGuideHUD';
+import { SketchDraw, SKETCH_BLUE, SKETCH_INK, SKETCH_YELLOW } from '../UI/SketchDraw';
 import { CoinController } from '../CoinController';
 import { SoundManager } from '../SoundManager';
 import { LevelManager } from '../LevelManager';
@@ -14,18 +18,35 @@ import { DataProvider } from '../DataProvider';
 import { HitEffectManager } from '../HitEffectManager';
 import { Leaderboard } from '../Leaderboard';
 import { TutorialManager, TutorialStep } from '../TutorialManager';
-import { getStage, isTutorialStage } from '../Campaign/CampaignConfig';
+import { abilityOfLevelItem, getStage, isTutorialStage } from '../Campaign/CampaignConfig';
 import { CampaignProgress } from '../Campaign/CampaignProgress';
+import { StageWinReplay, WinReplayShot } from '../Campaign/StageWinReplay';
 import { CdnLevelSource } from '../Campaign/CdnLevelSource';
 import { AssetSyncManager } from '../Meme/AssetSyncManager';
 import { ModAutoBoot } from '../Mod/ModAutoBoot';
 import { DEFAULT_CDN_MANIFEST_URL } from '../Meme/CdnConfig';
+import { MemeCollectionManager } from '../Meme/MemeCollectionManager';
+import { JuiceFeedbackController } from '../Meme/JuiceFeedbackController';
+import { UITweens } from '../UI/UITweens';
+import { IMemeCoinData, IGachaReward } from '../Meme/MemeCoinData';
+import { MemeAbilityBridge } from '../Meme/MemeAbilityBridge';
+import { MemeCoinTag } from '../Meme/MemeCoinTag';
+import { MemeChainLink } from '../Meme/MemeChainLink';
+import { MemeRewardPopup } from '../UI/MemeRewardPopup';
+import type { IWinPayoff } from '../UI/UIWin';
+import { ScreenFit } from '../UI/ScreenFit';
+import { JuiceKit } from '../UI/JuiceKit';
+import { HudSafeArea } from '../UI/HudSafeArea';
+import { LadderManager } from '../Ladder/LadderManager';
+import { AndroidBack } from '../UI/AndroidBack';
+import { LadderContent } from '../Ladder/LadderContent';
+import { isMilestone, winEarnsPull } from '../Ladder/LadderContentSchema';
 
 const { ccclass, property } = _decorator;
 
 export enum GameMode{
     Level = 0,
-    Ladder, // 天梯模式（随机关卡）
+    Ladder, // 天梯模式（玩家 vs AI，轮流弹射公共硬币）
 }
 
 /** Beginner tutorial for the first 4 campaign stages now lives in Campaign/CampaignConfig.ts. */
@@ -56,6 +77,8 @@ export class GameScene extends Component {
     public tutorialManager: TutorialManager = null;
 
     public static mode:GameMode = GameMode.Level;
+    /** When true, GameScene auto-plays a live in-engine winning example of the stage with a "Play Now" button. */
+    public static exampleStageMode: boolean = false;
 
     private _debugPanel: Node | null = null;
     /** 缺口宽度基数（从 TableController 面板值快照） */
@@ -71,10 +94,85 @@ export class GameScene extends Component {
     private _levelIndex: number = -1;
     /** levels.json 中的关卡文件列表 */
     private _levelFiles: string[] = [];
+    /** Stars / streak / pity computed at win time, shown under the win board. */
+    private _winPayoff: IWinPayoff | null = null;
+    private _exampleBanner: Node | null = null;
+    private _examplePlayBtn: Node | null = null;
+    private _exampleToken: number = 0;
+    private _exampleBusy: boolean = false;
+    private _exampleCoins: Node[] = [];
+    private _exampleSavedShots: WinReplayShot[] | null = null;
+    private _exampleShotIdx: number = 0;
+    private _exampleTipLbl: Label | null = null;
+    /** 天梯模式控制器（仅 GameMode.Ladder 时存在） */
+    private _ladder: LadderManager | null = null;
 
     protected onLoad(): void {
+        ScreenFit.install();
+        AndroidBack.setHandler(this._onAndroidBack);
+        this._hideRewardPopup();
         // Q 键开关 DebugPanel（提前注册，即使面板初始 inactive 也能生效）
         input.on(Input.EventType.KEY_DOWN, this._onKeyDown, this);
+        screen.on('window-resize', this._fitCameraSoon, this);
+        view.on('design-resolution-changed', this._fitCameraSoon, this);
+    }
+
+    /** After Canvas/Widget react to a resize or tutorial chrome changes, refit with easing. */
+    private _fitCameraSoon(): void {
+        this.unschedule(this._fitCameraSmooth);
+        this.scheduleOnce(this._fitCameraSmooth, 0);
+    }
+
+    private _fitCameraSmooth = (): void => this._fitCamera(false);
+
+    private _fitCamera(snap = true): void {
+        if (!this.gameLogic?.isValid) return;
+        const { top, bottom } = this._measureHudReserve();
+        this.gameLogic.fitCameraToTable(top, bottom, snap);
+    }
+
+    /**
+     * Fractions of the screen height taken by UI bands at the top (HUD, tutorial hint)
+     * and bottom (tutorial Skip). Read from Widget offsets so nodes that are hidden
+     * between tutorial steps still reserve their space and the camera doesn't jump.
+     */
+    private _measureHudReserve(): { top: number; bottom: number } {
+        const ui = this.uiManager;
+        const canvasT = ui?.node?.parent?.getComponent(UITransform);
+        if (!ui || !canvasT || canvasT.height <= 0) return { top: 0, bottom: 0 };
+        const H = canvasT.height;
+        const tutorial = this.tutorialManager?.layoutNodes;
+        const topNodes = [ui.buttonBack?.node, ui.buttonMusicSwith?.node, ui.uiLevelPanel, ui.uiScorePanel, ui.labelCoinsLeft?.node, this._ladder?.hudNode, tutorial?.top];
+        const bottomNodes = [tutorial?.bottom];
+        const extent = (n: Node | null | undefined, edge: 'top' | 'bottom'): number => {
+            if (!n?.isValid) return 0;
+            const t = n.getComponent(UITransform);
+            const w = n.getComponent(Widget);
+            if (!t || !w) return 0;
+            const h = t.height * Math.abs(n.scale.y);
+            if (edge === 'top' && w.isAlignTop) return (w.isAbsoluteTop ? w.top : w.top * H) + h;
+            if (edge === 'bottom' && w.isAlignBottom) return (w.isAbsoluteBottom ? w.bottom : w.bottom * H) + h;
+            return 0;
+        };
+        let top = 0;
+        for (const n of topNodes) {
+            if (n === tutorial?.top || n?.activeInHierarchy) top = Math.max(top, extent(n, 'top'));
+        }
+        let bottom = 0;
+        for (const n of bottomNodes) bottom = Math.max(bottom, extent(n, 'bottom'));
+        // Notch / home-indicator insets: HUD bands sit inside the safe area, so the
+        // table must clear the band *plus* the inset or rails slide under the Skip button.
+        const inset = HudSafeArea.insets();
+        return { top: (top + inset.top) / H, bottom: (bottom + inset.bottom) / H };
+    }
+
+    /** HUD buttons the global tap-to-rewind listener must not react to. */
+    private _isOnHudButton(screenPoint: Vec2): boolean {
+        const ui = this.uiManager;
+        for (const n of [ui?.buttonBack?.node, ui?.buttonMusicSwith?.node, ui?.vibeNode]) {
+            if (n?.activeInHierarchy && n.getComponent(UITransform)?.hitTest(screenPoint)) return true;
+        }
+        return false;
     }
 
     start() {
@@ -83,19 +181,37 @@ export class GameScene extends Component {
         const uiManager = uiRoot?.getChildByName('UIManager');
         if (uiManager) {
             this._debugPanel = uiManager.getChildByName('DebugPanel');
-
+            // HUD (Back, music, tutorial Skip) inside the notch-safe rect.
+            HudSafeArea.apply(uiManager);
+        }
+        // Release builds: no FPS/profiler stats, no DebugPanel, no debug hotkeys.
+        if (JuiceKit.isRelease) {
+            JuiceKit.stripDebugOverlays(director.getScene());
+            this._debugPanel = null;
         }
 
         this.level = 1;
         this.uiManager.setLevel(this.level);
         this.gameLogic.coinPrefab = this.coinPrefab;
-        // 天梯模式：任何失敗擊打在物理停止後直接彈出失敗面板
-        this.gameLogic.failImmediately = GameScene.mode === GameMode.Ladder;
+        this.gameLogic.ladder = null;
+        this.gameLogic.uiTapBlocker = (pt) => this._isOnHudButton(pt);
+        this.gameLogic.onShotLaunch = this._onShotLaunch;
+        UITweens.tuneButtons(this.uiManager.node);
+        this.gameLogic.enablePowerAimFeedback = false;
+        this.gameLogic.enableObstacleAimLine = false;
         this.gameLogic.score = 0;
         this.uiManager.setScore(0);
 
         // 同步围墙厚度到 GameLogic（反弹边界用）
         this.gameLogic.wallThickness = this.tableController.wallThickness;
+
+        // Subtle floating meme coins peeking around the outer green border behind the table.
+        const worldParent = this.tableController?.node?.parent ?? this.gameLogic?.node?.parent ?? null;
+        if (worldParent) {
+            const apron = worldParent.getChildByName('TableApron') ?? worldParent.getChildByName('TableGreen');
+            const idx = apron ? Math.max(1, apron.getSiblingIndex()) : 1;
+            MemeBackdrop.attach(worldParent, 'game', idx);
+        }
 
         // 快照缺口宽度基数
         this._baseGapWidth = this.tableController.gapWidth;
@@ -104,11 +220,18 @@ export class GameScene extends Component {
         this._loadConfig();
         this._loadMemesConfig();
 
+        // Meme 圖鑑：非阻塞同步遠端 codex；失敗時管理器自動退回本地存檔。
+        void MemeCollectionManager.ensureLoaded();
+        this._ensureJuice();
+
+        // 本輪使用哪個 meme：優先玩家選定的，否則用 starter。
+        this._applyActiveMeme();
         // 注入 TutorialManager 到 GameLogic（闲置提示需要）
         if (this.tutorialManager) {
             this.tutorialManager.gameLogic = this.gameLogic;
             this.tutorialManager.uiManager = this.uiManager;
             this.gameLogic.tutorialManager = this.tutorialManager;
+            this.tutorialManager.onLayoutChanged = () => this._fitCameraSoon();
         }
 
         // 加载多语言翻译，完成后翻译场景 Label 并加载游戏配置
@@ -127,11 +250,13 @@ export class GameScene extends Component {
 
                 // CDN sync + optional Scratch from explicit ?mod= / ?modUrl= only
                 ModAutoBoot.prepare(sync, (_bootErr, mod) => {
-                    // Ladder is always random rounds — never Scratch / campaign / tutorial
+                    // 天梯：固定桌面 + 公共硬币，不使用关卡 / Scratch / 教程
                     if (GameScene.mode === GameMode.Ladder) {
                         LevelManager.clear();
-                        this.tutorialManager?.skipTutorial();
-                        this.startNewRound();
+                        // ladder.json (CDN cache → bundled → defaults) decides this match's tier.
+                        LadderContent.load(() => {
+                            if (this.node?.isValid) this._startLadder();
+                        });
                         return;
                     }
 
@@ -140,6 +265,16 @@ export class GameScene extends Component {
                     if (!levelData && explicitMod && mod?.level && Array.isArray(mod.level.coins)) {
                         LevelManager.setScratchLevel(mod.level as never);
                         levelData = LevelManager.getCurrent();
+                    }
+                    const enableStageAim = GameLogic.shouldEnableStageAimFeedback(
+                        GameScene.mode === GameMode.Level,
+                        !!levelData,
+                        LevelManager.isScratchPack(),
+                        explicitMod,
+                    );
+                    if (this.gameLogic) {
+                        this.gameLogic.enablePowerAimFeedback = enableStageAim;
+                        this.gameLogic.enableObstacleAimLine = enableStageAim;
                     }
                     if (levelData) {
                         this._levelFiles = LevelManager.getLevelFiles();
@@ -173,27 +308,31 @@ export class GameScene extends Component {
         if (this.uiManager.uiWin) {
             // 下一关
             this.uiManager.uiWin.onBtnNextClick = () => {
+                // 天梯：下一场（连胜继续，按新连胜选难度档）。
+                if (GameScene.mode === GameMode.Ladder) {
+                    this._restartLadder();
+                    return;
+                }
+                this._hideRewardPopup();
                 this.uiManager.closeAllOverlays();
                 this.uiManager.showPlayingHUD();
                 if (GameScene.mode === GameMode.Level) {
                     // 关卡模式：加载下一关
                     this._loadNextLevel();
-                } else if (GameScene.mode === GameMode.Ladder){
-                    // 随机模式：开始新的一轮
-                    this.level++;
-                    this.uiManager.setLevel(this.level);
-                    this.startNewRound();
                 }
             };
             // 返回：关卡模式→选关；天梯→主菜单（与 Fail 一致）
             this.uiManager.uiWin.onBtnHomeClick = () => {
                 this.uiManager.closeAllOverlays();
-                if (GameScene.mode === GameMode.Ladder) {
-                    director.loadScene('main');
-                } else {
-                    LevelManager.clear();
-                    director.loadScene('levels');
-                }
+                UITweens.coinWipe(this.node, () => {
+                    if (GameScene.mode === GameMode.Ladder) {
+                        LevelManager.clear();
+                        director.loadScene('main');
+                    } else {
+                        LevelManager.clear();
+                        director.loadScene('levels');
+                    }
+                });
             };
         }
 
@@ -202,12 +341,15 @@ export class GameScene extends Component {
             // 返回关卡选择 / 主菜单
             this.uiManager.uiFail.onBtnHomeClick = () => {
                 this.uiManager.closeAllOverlays();
-                if (GameScene.mode === GameMode.Ladder) {
-                    director.loadScene('main');
-                } else {
-                    LevelManager.clear();
-                    director.loadScene('levels');
-                }
+                UITweens.coinWipe(this.node, () => {
+                    if (GameScene.mode === GameMode.Ladder) {
+                        LevelManager.clear();
+                        director.loadScene('main');
+                    } else {
+                        LevelManager.clear();
+                        director.loadScene('levels');
+                    }
+                });
             };
             // 显示排行榜
             this.uiManager.uiFail.onBtnRankClick = () => {
@@ -218,16 +360,18 @@ export class GameScene extends Component {
             };
             // 重试
             this.uiManager.uiFail.onBtnRetryClick = () => {
-                this.uiManager.closeAllOverlays();
-                this.uiManager.showPlayingHUD();
+                // 天梯：再来一局（输了从第 1 档重新开始；平局保留连胜）。
                 if (GameScene.mode === GameMode.Ladder) {
-                    // 天梯模式失败：重新从第一关开始
-                    this.level = 1;
-                    this.uiManager.setLevel(1);
-                    LevelManager.clear();
-                    this.startNewRound();
+                    this._restartLadder();
                     return;
                 }
+                const t0 = Date.now();
+                // Dev-only budget check: tap Retry -> playable board must stay under 1s.
+                if (!JuiceKit.isRelease) {
+                    this.scheduleOnce(() => console.log(`[Retry] board playable in ${Date.now() - t0}ms (budget 1000)`), 0);
+                }
+                this.uiManager.closeAllOverlays();
+                this.uiManager.showPlayingHUD();
                 const levelData = LevelManager.getCurrent();
                 if (levelData) {
                     this._initFromLevel(levelData);
@@ -246,17 +390,25 @@ export class GameScene extends Component {
         }
 
         this.uiManager.onBack = () => {
+            // 天梯的回合倒计时与 AI 出手在退出确认弹窗期间暂停。
+            this._ladder?.setPaused(true);
             this.uiManager.uiConfirm.open(I18n.t('confirm_quit'), (yes)=>{
+                if (!yes) {
+                    this._ladder?.setPaused(false);
+                    return;
+                }
                 if (yes){
-                    if (GameScene.mode === GameMode.Ladder) {
-                        // 如果是天梯模式，退出后回到首页
-                        director.loadScene('main');
-                    }else if (GameScene.mode === GameMode.Level){
-                        // 如果是关卡模式，退出后回到关卡选择
-                        LevelManager.clear();
-                        director.loadScene('levels');
-                    }
-
+                    UITweens.coinWipe(this.node, () => {
+                        if (GameScene.mode === GameMode.Ladder) {
+                            // 天梯：退出后回到首页
+                            LevelManager.clear();
+                            director.loadScene('main');
+                        }else if (GameScene.mode === GameMode.Level){
+                            // 如果是关卡模式，退出后回到关卡选择
+                            LevelManager.clear();
+                            director.loadScene('levels');
+                        }
+                    });
                 }
             });
         };
@@ -268,6 +420,19 @@ export class GameScene extends Component {
         // }
 
         this.gameLogic.onGameOver = (duration: number) => {
+            if (GameScene.exampleStageMode) {
+                const token = ++this._exampleToken;
+                this.scheduleOnce(() => {
+                    if (token !== this._exampleToken || !this.node?.isValid || !GameScene.exampleStageMode) return;
+                    const cur = LevelManager.getCurrent();
+                    if (cur) this._initFromLevel(cur);
+                }, 0.9);
+                return;
+            }
+            if (GameScene.mode === GameMode.Ladder) {
+                this._presentLadderEndOverlay(false, duration);
+                return;
+            }
             this.uiManager.prepareEndGameOverlay('fail');
             const uiFail = this.uiManager.uiFail;
             const currentLevel = this._levelIndex >= 0 ? this._levelIndex + 1 : this.level;
@@ -276,7 +441,7 @@ export class GameScene extends Component {
                     currentLevel,
                     this.gameLogic.score,
                     duration,
-                    I18n.t(GameScene.mode === GameMode.Ladder ? 'ladder_restart' : 'fail_retry_level'),
+                    I18n.t('fail_retry_level'),
                 );
             }
         };
@@ -289,30 +454,70 @@ export class GameScene extends Component {
         };
 
         this.gameLogic.onGameWin = (duration: number) => {
-            // 关卡模式：记录星级并解锁下一关
-            if (GameScene.mode == GameMode.Level && this._levelIndex >= 0) {
-                const stageId = this._levelIndex + 1;
-                const earned = CampaignProgress.recordClear(stageId, this.gameLogic.score);
-                if (!LevelManager.isScratchPack()) {
-                    CampaignProgress.applyToLevelManager();
+            if (GameScene.exampleStageMode) {
+                const token = ++this._exampleToken;
+                const stageNum = Math.max(1, this._levelIndex + 1);
+                if (this.gameLogic?.coinGroup?.isValid) {
+                    JuiceKit.caption(this.gameLogic.coinGroup, new Vec3(0, 20, 0), `STAGE ${stageNum} WIN!`, new Color(255, 224, 90, 255), 42, true);
                 }
-                console.log('[Campaign] stage', stageId, 'cleared, stars=', earned);
+                this.scheduleOnce(() => {
+                    if (token !== this._exampleToken || !this.node?.isValid || !GameScene.exampleStageMode) return;
+                    const cur = LevelManager.getCurrent();
+                    if (cur) this._initFromLevel(cur);
+                }, 1.5);
+                return;
             }
-            this.uiManager.prepareEndGameOverlay('win');
-            const uiWin = this.uiManager.uiWin;
-            const currentLevel = this._levelIndex >= 0 ? this._levelIndex + 1 : this.level;
-            if (uiWin) {
-                uiWin.show(currentLevel, this.gameLogic.score, duration);
-                // Ladder: always allow next round. Campaign: only when another stage exists.
-                // Scratch solo pack: no next stage.
-                if (GameScene.mode === GameMode.Ladder) {
-                    uiWin.setNextEnabled(true);
-                } else if (LevelManager.isScratchPack()) {
-                    uiWin.setNextEnabled(false);
-                } else {
-                    uiWin.setNextEnabled(LevelManager.hasNextLevel());
+            if (GameScene.mode === GameMode.Ladder) {
+                this._presentLadderEndOverlay(true, duration);
+                return;
+            }
+            const pending: IGachaReward[] = [];
+            this._winPayoff = null;
+            let finished = false;
+            const finish = () => {
+                if (finished || !this.node?.isValid) return;
+                finished = true;
+                this._presentWinOverlay(duration);
+            };
+
+            // Progress is saved first; a bad codex entry or popup error must never
+            // swallow the win screen and leave the player on a frozen board.
+            try {
+                if (GameScene.mode == GameMode.Level && this._levelIndex >= 0) {
+                    const stageId = this._levelIndex + 1;
+                    StageWinReplay.save(stageId, this._exampleCoins.length);
+                    const earned = CampaignProgress.recordClear(stageId, this.gameLogic.score);
+                    this._winPayoff = {
+                        stars: earned,
+                        summary: this.gameLogic.getRoundSummary(duration),
+                    };
+                    if (!LevelManager.isScratchPack()) {
+                        CampaignProgress.applyToLevelManager();
+                    }
+                    console.log('[Campaign] stage', stageId, 'cleared, stars=', earned);
+
+                    const stageMemes = MemeCollectionManager.unlockFromStage(stageId);
+                    for (const m of stageMemes) {
+                        pending.push({ meme: m, isNew: true, fromPity: false, streak: 0 });
+                    }
                 }
+
+                const afterRewards = () => finish();
+                const rewards = pending.filter((r) => !!r?.meme);
+                if (rewards.length) {
+                    const popup = MemeRewardPopup.instance ?? this._ensureRewardPopup();
+                    if (popup?.isValid) {
+                        popup.showQueue(rewards, afterRewards);
+                        return;
+                    }
+                }
+                afterRewards();
+                return;
+            } catch (err) {
+                console.error('[GameScene] reward step failed, showing win screen anyway:', err);
+                this._hideRewardPopup();
             }
+            finish();
         };
 
         this._ensureSoundManager(() => {
@@ -348,14 +553,121 @@ export class GameScene extends Component {
     }
 
     private onGameStart(){
+        this._hideRewardPopup();
         this.uiManager.showPlayingHUD();
         if (this.tutorialManager) {
             this.tutorialManager.gameOver = false;
         }
+        // Table size can change per level; measure the HUD only once it is visible again.
+        this._fitCamera();
     }
 
-    // 开始新的一局（天梯模式）
+    // ── 關卡模式勝利面板 ─────────────────────────────────────────────────
+    private _presentWinOverlay(duration: number): void {
+        const perfect = JuiceFeedbackController.notifyWin(duration);
+        this.uiManager.prepareEndGameOverlay('win');
+        const uiWin = this.uiManager.uiWin;
+        const currentLevel = this._levelIndex >= 0 ? this._levelIndex + 1 : this.level;
+        if (uiWin) {
+            uiWin.show(currentLevel, this.gameLogic.score, duration, {
+                perfect,
+                combo: this.gameLogic.comboCount,
+                nextLabelKey: 'game_next_level',
+                payoff: this._winPayoff,
+                perfectVfx: JuiceFeedbackController.instance?.perfectVfxPreset,
+            });
+            if (LevelManager.isScratchPack()) {
+                uiWin.setNextEnabled(false);
+            } else {
+                uiWin.setNextEnabled(LevelManager.hasNextLevel());
+            }
+        }
+    }
+
+    private _hideRewardPopup(): void {
+        const scene = this.node?.scene ?? director.getScene();
+        if (!scene?.isValid) return;
+        for (const popup of scene.getComponentsInChildren(MemeRewardPopup)) {
+            popup.hideImmediately();
+        }
+    }
+
+    /** Last-resort popup creation so campaign rewards are never silent. */
+    private _ensureRewardPopup(): MemeRewardPopup | null {
+        const existing = this.node.scene?.getComponentInChildren(MemeRewardPopup);
+        if (existing) return existing;
+        const uiCanvas = director.getScene()?.getChildByName('UICanvas');
+        const canvas = uiCanvas ?? this.uiManager?.node ?? this.node;
+        if (!canvas?.isValid) return null;
+        const node = new Node('MemeRewardPopup');
+        node.layer = canvas.layer;
+        canvas.addChild(node);
+        node.setSiblingIndex(canvas.children.length - 1);
+        return node.addComponent(MemeRewardPopup);
+    }
+
+    // ── Meme 系統啟動 ─────────────────────────────────────────────────────
+    /** 確保場景中有 JuiceFeedbackController（沒有就掛在 GameLogic 上）。 */
+    private _ensureJuice(): void {
+        if (JuiceFeedbackController.instance?.isValid) return;
+        if (!this.gameLogic?.isValid) return;
+        const juice = this.gameLogic.getComponent(JuiceFeedbackController)
+            ?? this.gameLogic.addComponent(JuiceFeedbackController);
+        juice.gameLogic = this.gameLogic;
+    }
+
+    /**
+     * 決定本輪顯示／發聲的 meme。
+     *
+     * 目前用第一個「已解鎖的 starter」當預設；玩家選擇功能之後只需在這裡改
+     * 讀取來源（例如 collection 的 lastSelectedMemeId），其餘系統不用動。
+     */
+    private _applyActiveMeme(): void {
+        const pick = this._resolvePlayerMeme();
+        const juice = JuiceFeedbackController.instance;
+        if (pick && juice) {
+            juice.setActiveMeme(pick);
+            console.log('[Meme] active:', pick.id, pick.rarity);
+        }
+    }
+
+    /**
+     * The player's meme: the one they equipped in the Dictionary, else the starter.
+     * Its voice, caption and Perfect jingle play in every mode.
+     */
+    private _resolvePlayerMeme(): IMemeCoinData | null {
+        const equipped = MemeCollectionManager.equippedId;
+        const chosen = equipped ? MemeCollectionManager.getMeme(equipped) : null;
+        if (chosen) return chosen;
+        const owned = MemeCollectionManager.catalogue.filter(
+            (m) => MemeCollectionManager.isUnlocked(m.id),
+        );
+        if (!owned.length) return null;
+        // Starter memes first: they are the "onboarding" coin and always owned.
+        return owned.find((m) => m.unlockCondition === 'starter') ?? owned[0];
+    }
+
+    /**
+     * 關卡模式：發射時清除所有 coin 的 meme 能力。
+     *
+     * 關卡謎題只使用作者配置的硬幣（behaviors），不套用玩家裝備的 meme 能力
+     * —— 稀有 meme 絕不能 trivialise 或搞壞關卡；它只被「聽見」（語音/字幕），
+     * 不被「玩到」。Punisher meme（Bomb）僅為裝飾。
+     */
+    private _onShotLaunch = (coin: Node): void => {
+        const gl = this.gameLogic;
+        if (!gl?.coinGroup?.isValid) return;
+        for (const c of gl.coinGroup.children) MemeAbilityBridge.clear(c);
+    };
+
+    /** 關卡模式的隨機 fallback 桌面（無 levelData 時）。 */
     private startNewRound(){
+        this._hideRewardPopup();
+        if (this.gameLogic?.isValid) this.gameLogic.enabled = true;
+        if (this.gameLogic) {
+            this.gameLogic.enablePowerAimFeedback = false;
+            this.gameLogic.enableObstacleAimLine = false;
+        }
         // 删除现存硬币与场上道具（障碍物/陷阱）
         this.clearCoins();
         this.gameLogic.clearProps();
@@ -365,11 +677,10 @@ export class GameScene extends Component {
         this.gameLogic.mudPrefab = this.mudPrefab;
         this.gameLogic.explosionPrefab = this.explosionPrefab;
 
-        // 关卡递增缺口宽度
+        const tier = this.level;
         const inc = this.tableController.gapWidthIncrement;
-        this.tableController.gapWidth = this._baseGapWidth + this.level * inc;
-        // 缺口数量 = ((level - 1) % 4) + 1，每边最多一个
-        const gapCount = ((this.level - 1) % 4) + 1;
+        this.tableController.gapWidth = this._baseGapWidth + tier * inc;
+        const gapCount = ((tier - 1) % 4) + 1;
         this.tableController.generateRandomGaps(gapCount);
         // 同步缺口数据到 GameLogic（反弹跳过 + 侧边反弹用）
         this.gameLogic.gaps = this.tableController.gaps.slice();
@@ -377,7 +688,7 @@ export class GameScene extends Component {
 
         // 绘制绿色桌面 + 围墙（含缺口）
         this.tableController.drawTable();
-        let coinCount = 6;
+        const coinCount = 6;
         let coinPositions = this.roundManager.newRound(
             this.tableController.tableWidth,
             this.tableController.tableHeight,
@@ -401,10 +712,9 @@ export class GameScene extends Component {
             // 注入 GameLogic 引用，用于弹射后通知状态切换
             let ctrl = coin.addComponent(CoinController);
             ctrl.setGameLogic(this.gameLogic);
-            //if (i === 0) this.gameLogic.attachCoinBehavior(coin, 'FreezeBehavior');
         }
 
-        // 生成随机道具（天梯模式，level >= 2 时）
+        // 生成随机道具
         const props = this.roundManager.generateRandomProps(
             this.tableController.tableWidth,
             this.tableController.tableHeight,
@@ -426,14 +736,266 @@ export class GameScene extends Component {
         this.gameLogic.beginLevel();
         this.uiManager.setScore(0);
         this.gameLogic.waitingPlayerOperation();
+        this._applyActiveMeme();
 
-        // 开局按指定 coin id 应用外观（配置已加载时）
         if (this._memesConfig) {
             this._applyCoinConfig(this.coinId);
         }
         this.onGameStart();
-        // Ladder: never show beginner tutorial / skip button
         this.tutorialManager?.skipTutorial();
+    }
+
+    // ── 天梯模式 ────────────────────────────────────────────────────────
+
+    /**
+     * 建立天梯桌面：两枚持久发射硬币 + 固定数量的公共硬币。
+     * 不使用关卡 / Scratch / 教程；超时、轮流出手和胜负由 LadderManager 处理。
+     */
+    private _startLadder(): void {
+        const gl = this.gameLogic;
+        if (!gl?.isValid) return;
+
+        this._hideRewardPopup();
+        this.clearCoins();
+        gl.clearProps();
+        gl.enabled = true;
+        // 与闯关一致的通用瞄准处理：射线接近目标硬币（判定会碰撞）时显示碰撞位置。
+        gl.enableObstacleAimLine = true;
+        gl.enablePowerAimFeedback = true;
+
+        // 封闭桌面：天梯硬币只在桌内运动，不会掉出缺口。
+        this.tableController.tableWidth = 1280;
+        this.tableController.tableHeight = 720;
+        this.tableController.gaps = [];
+        this.tableController.gapWidth = 0;
+        gl.tableWidth = this.tableController.tableWidth;
+        gl.tableHeight = this.tableController.tableHeight;
+        gl.wallThickness = this.tableController.wallThickness;
+        gl.gaps = [];
+        gl.gapWidth = 0;
+        this.tableController.drawTable();
+
+        // 天梯不需要新手教程或闲置手势提示。
+        if (this.tutorialManager) {
+            this.tutorialManager.skipTutorial();
+            this.tutorialManager.enabled = false;
+            gl.tutorialManager = null;
+        }
+
+        this._ladder = gl.getComponent(LadderManager) ?? gl.addComponent(LadderManager);
+        // Walls and mud traps reuse the campaign prefabs.
+        gl.blockerPrefab = this.blockerPrefab;
+        gl.mudPrefab = this.mudPrefab;
+        // Meme faces: memes.json skin keys ("1", "2", ...) or codex meme ids.
+        const sync = gl.getComponent(AssetSyncManager) ?? gl.addComponent(AssetSyncManager);
+        this._ladder.skinApplier = (coin, memeKey) => {
+            // Tagged so the equipped-skin pass (_applyCoinConfig) never repaints a ladder face.
+            MemeCoinTag.tag(coin, memeKey);
+            const codex = MemeCollectionManager.getMeme(memeKey);
+            const url = codex?.coinTextureUrl;
+            if (url) sync.applyCoinSkin(coin, { default: url, idle: url, aim: url, shot: url, hitted: url });
+            else CoinController.applyMemeAppearance(coin, memeKey);
+        };
+        // Difficulty, board size, obstacles and passes follow the saved win streak (ladder.json, n8n-publishable).
+        const streak = MemeCollectionManager.streak;
+        this._ladder.applyTier(
+            LadderContent.tierFor(streak),
+            LadderContent.tierIndex(streak),
+            streak,
+            LadderContent.data.memePool,
+        );
+        if (!this._ladder.setup(gl)) {
+            console.error('[Ladder] 桌面初始化失败');
+            return;
+        }
+        gl.ladder = this._ladder;
+        gl.beginLevel();
+
+        this.uiManager.setScore(0);
+        this.uiManager.setLevel(1);
+
+        this._ladder.startGame();
+        DvdBackdrop.setActive(true);
+        LevelGuideHUD.hide();
+        this.onGameStart();
+
+        // 天梯的比分、回合、剩余公共硬币都集中显示在顶部天梯 HUD，
+        // 隐藏原有的关卡 / 得分 / 剩余标签，避免和它重叠。
+        if (this.uiManager.uiLevelPanel) this.uiManager.uiLevelPanel.active = false;
+        if (this.uiManager.uiScorePanel) this.uiManager.uiScorePanel.active = false;
+        if (this.uiManager.labelCoinsLeft?.node) this.uiManager.labelCoinsLeft.node.active = false;
+        const stats = gl.coinGroup.getChildByName('WorldStats');
+        if (stats) stats.active = false;
+
+        this._ladder.setHudVisible(true);
+        this._fitCamera();
+    }
+
+    /**
+     * 天梯结算：记录连胜 / 抽奖 → 奖励弹窗 → 结算面板（下一场 / 再来一局 / 退出）。
+     *
+     * Progress is committed before any UI, and every UI step is wrapped so a bad
+     * codex entry or popup can never leave the player on a frozen board.
+     */
+    private _presentLadderEndOverlay(playerWon: boolean, duration: number): void {
+        const result = this._ladder?.result ?? (playerWon ? 'win' : 'lose');
+        this._ladder?.setPaused(false);
+        this._ladder?.setHudVisible(false);
+        this.uiManager.uiConfirm?.close();
+        // 结果面板之上会露出音乐按钮的渲染顺序，结算时隐藏。
+        if (this.uiManager.buttonMusicSwith?.node) this.uiManager.buttonMusicSwith.node.active = false;
+
+        if (result === 'win') {
+            const rewards: IGachaReward[] = [];
+            let payoff: IWinPayoff | null = null;
+            let tierUp: string | null = null;
+            let milestone = 0;
+            try {
+                const streakFrom = MemeCollectionManager.streak;
+                const bestBefore = MemeCollectionManager.bestStreak;
+                const pityBefore = MemeCollectionManager.pityStatus;
+                const tierBefore = LadderContent.tierIndex(streakFrom);
+
+                const streakTo = MemeCollectionManager.recordLadderWin();
+                for (const m of MemeCollectionManager.collectProgressionUnlocks()) {
+                    rewards.push({ meme: m, isNew: true, fromPity: false, streak: streakTo });
+                }
+                if (winEarnsPull(LadderContent.data, streakTo)) {
+                    const pull = MemeCollectionManager.pullLadderReward();
+                    if (pull) rewards.push(pull);
+                }
+                const pityAfter = MemeCollectionManager.pityStatus;
+                payoff = {
+                    streakFrom,
+                    streakTo,
+                    bestBefore,
+                    pity: pityAfter
+                        ? { progressFrom: pityBefore?.progress ?? 0, progress: pityAfter.progress, winsLeft: pityAfter.winsLeft }
+                        : null,
+                };
+                const tierAfter = LadderContent.tierIndex(streakTo);
+                if (tierAfter > tierBefore) tierUp = LadderContent.tierFor(streakTo).name;
+                if (isMilestone(LadderContent.data, streakTo)) milestone = streakTo;
+                console.log('[Ladder] win, streak', streakFrom, '->', streakTo, 'rewards', rewards.length);
+            } catch (err) {
+                console.error('[Ladder] recording win failed, showing panel anyway:', err);
+            }
+
+            const showPanel = () => {
+                if (!this.node?.isValid) return;
+                this._showLadderWinPanel(duration, payoff, tierUp, milestone);
+            };
+            const queue = rewards.filter((r) => !!r?.meme);
+            if (queue.length) {
+                try {
+                    const popup = MemeRewardPopup.instance ?? this._ensureRewardPopup();
+                    if (popup?.isValid) {
+                        popup.showQueue(queue, showPanel);
+                        return;
+                    }
+                } catch (err) {
+                    console.error('[Ladder] reward popup failed:', err);
+                    this._hideRewardPopup();
+                }
+            }
+            showPanel();
+            return;
+        }
+
+        let streakLost = 0;
+        if (result === 'lose') {
+            try {
+                streakLost = MemeCollectionManager.recordLadderLoss();
+            } catch (err) {
+                console.error('[Ladder] recording loss failed:', err);
+            }
+        }
+        const pity = MemeCollectionManager.pityStatus;
+
+        this.uiManager.prepareEndGameOverlay('fail');
+        const uiFail = this.uiManager.uiFail;
+        if (!uiFail) return;
+        const playerScore = this._ladder?.playerScore ?? this.gameLogic.score;
+        const aiScore = this._ladder?.aiScore ?? 0;
+        const isDraw = result === 'draw';
+        uiFail.show(
+            playerScore,
+            aiScore,
+            duration,
+            LadderContent.t(isDraw ? 'ladder_next_match' : 'ladder_try_again'),
+            { streakLost, pityWinsLeft: pity?.winsLeft ?? 0 },
+        );
+        this._setPanelKey(uiFail.level, 'LevelKey', 'ladder_your_score');
+        this._setPanelKey(uiFail.score, 'ScoreKey', 'ladder_ai_score');
+        this._setPanelHead(uiFail.node, isDraw ? 'ladder_draw_title' : 'ladder_lose_title');
+        if (uiFail.btnRetry) uiFail.btnRetry.active = true;
+        if (uiFail.btnRank) uiFail.btnRank.active = false;
+        if (uiFail.btnHome) uiFail.btnHome.active = true;
+        if (isDraw && MemeCollectionManager.streak > 0) {
+            this._panelCaption(uiFail.node, LadderContent.t('ladder_streak_kept', { n: MemeCollectionManager.streak }), new Color(255, 214, 90, 255));
+        }
+    }
+
+    private _showLadderWinPanel(duration: number, payoff: IWinPayoff | null, tierUp: string | null, milestone: number): void {
+        const playerScore = this._ladder?.playerScore ?? this.gameLogic.score;
+        const aiScore = this._ladder?.aiScore ?? 0;
+        this.uiManager.prepareEndGameOverlay('win');
+        const uiWin = this.uiManager.uiWin;
+        if (!uiWin) return;
+        uiWin.show(playerScore, aiScore, duration, { nextLabelKey: 'ladder_next_match', payoff });
+        this._setPanelKey(uiWin.level, 'LevelKey', 'ladder_your_score');
+        this._setPanelKey(uiWin.score, 'ScoreKey', 'ladder_ai_score');
+        this._setPanelHead(uiWin.node, 'ladder_win_title');
+        uiWin.setNextEnabled(true);
+        if (uiWin.btnNext) uiWin.btnNext.active = true;
+        if (uiWin.btnHome) uiWin.btnHome.active = true;
+
+        // Rank-up beats milestone beats nothing; both are rare, so they get the big caption.
+        const gold = new Color(255, 214, 90, 255);
+        if (tierUp) {
+            this._panelCaption(uiWin.node, LadderContent.t('ladder_rank_up', { tier: tierUp }), gold);
+            SoundManager.instance?.playCollisionCoin(1.5);
+        } else if (milestone > 0) {
+            this._panelCaption(uiWin.node, LadderContent.t('ladder_milestone', { n: milestone }), gold);
+        }
+    }
+
+    /** Big caption above a result panel's board, after the panel has popped in. */
+    private _panelCaption(panel: Node | null, text: string, color: Color): void {
+        if (!panel?.isValid || !text) return;
+        const host = panel.getChildByName('Board') ?? panel;
+        const h = host.getComponent(UITransform)?.height ?? 300;
+        this.scheduleOnce(() => {
+            if (!host.isValid || !panel.activeInHierarchy) return;
+            JuiceKit.caption(host, new Vec3(0, h / 2 + 36, 0), text, color, 34, true);
+            UITweens.burst(host, 'confetti', new Vec3(0, h / 2 + 20, 0), 1);
+        }, 0.35);
+    }
+
+    /** Next match / try again: reload the game scene in Ladder mode (tier re-picked from the new streak). */
+    private _restartLadder(): void {
+        this.uiManager.closeAllOverlays();
+        this._hideRewardPopup();
+        UITweens.coinWipe(this.node, () => director.loadScene('game'));
+    }
+
+    /** UIWin / UIFail 的 Value 与同级的 LevelKey / ScoreKey 是兄弟节点。 */
+    private _setPanelKey(value: Label | null, keyNodeName: string, textKey: string): void {
+        const keyNode = value?.node?.parent?.getChildByName(keyNodeName);
+        const label = keyNode?.getComponent(Label);
+        if (label) {
+            label.string = I18n.t(textKey);
+            // The key box is sized for "Level"/"Score"; longer ladder keys were clipped ("Your sc").
+            label.overflow = Label.Overflow.SHRINK;
+            label.enableWrapText = false;
+        }
+    }
+
+    private _setPanelHead(panel: Node | null, textKey: string): void {
+        const head = panel?.getChildByName('Board')?.getChildByName('head');
+        if (!head) return;
+        const label = head.getComponent(Label) ?? head.getComponentInChildren(Label);
+        if (label) label.string = I18n.t(textKey);
     }
 
     /** 构建当前关卡的统一教程步骤：数据驱动（CampaignConfig）+ 动态道具介绍 */
@@ -441,6 +1003,13 @@ export class GameScene extends Component {
         const steps: TutorialStep[] = [];
 
         const stage = getStage(this._levelIndex + 1);
+
+        // Ability chapters: one callout on the first coin of each new ability.
+        for (const kind of stage?.introduces ?? []) {
+            const item = data.coins.find((c) => abilityOfLevelItem(c as never) === kind) as { x: number; y: number } | undefined;
+            if (!item) continue;
+            steps.push({ type: 'intro', hintKey: `tutorial_${kind}_intro`, x: item.x, y: item.y, radius: 44 });
+        }
         if (!stage?.tutorial) return steps;
 
         // Goal banner first: "这里要做什么"
@@ -463,6 +1032,7 @@ export class GameScene extends Component {
                 sourceCoinIndex: drag.source,
                 targetCoinIndex: drag.target,
                 isFinal: drag.final === true,
+                powerFeedback: drag.powerFeedback === true,
             });
         }
 
@@ -475,6 +1045,17 @@ export class GameScene extends Component {
             this.startNewRound();
             return;
         }
+        const enableStageAim = GameLogic.shouldEnableStageAimFeedback(
+            GameScene.mode === GameMode.Level,
+            true,
+            LevelManager.isScratchPack(),
+            ModAutoBoot.hasExplicitModQuery(),
+        );
+        if (this.gameLogic) {
+            this.gameLogic.enablePowerAimFeedback = enableStageAim;
+            this.gameLogic.enableObstacleAimLine = enableStageAim;
+        }
+        this._hideRewardPopup();
         this.clearCoins();
         this.gameLogic.clearProps();
 
@@ -527,25 +1108,68 @@ export class GameScene extends Component {
                     radius: item.radius,
                 });
                 spawnedCoins.push(node ?? this.gameLogic.spawnCoinAt(this.coinPrefab, item.x, item.y));
+                const coin = spawnedCoins[spawnedCoins.length - 1];
+                // Codex meme on the table: hitting it plays its voice and spots it.
+                const codexMeme = item.memeId ? MemeCollectionManager.getMeme(item.memeId) : null;
+                if (codexMeme) {
+                    MemeCoinTag.tag(coin, codexMeme.id);
+                    // Codex art too, so memes missing from the skin index still show their face.
+                    const u = codexMeme.coinTextureUrl;
+                    if (u) sync.applyCoinSkin(coin, { default: u, idle: u, aim: u, shot: u, hitted: u });
+                }
+                MemeChainLink.tagCoin(coin, codexMeme?.id ?? item.memeId ?? null, (spawnedCoins.length - 1) % 2);
+            } else if (item.type === 'decoy') {
+                // Fake coin: a hard shot ghosts through it, a soft one hits it.
+                const decoy = this.gameLogic.spawnDecoyCoinAt(this.coinPrefab, item.x, item.y, item.radius);
+                // A fake coin never takes the opening shot (it can still become the shooter once hit).
+                const dc = decoy.getComponent(CoinController);
+                if (dc) dc.openingLocked = true;
+                spawnedCoins.push(decoy);
             }
         }
-        if (this._levelIndex === 0 && spawnedCoins.length > 0
-            && GameScene.mode === GameMode.Ladder) {
-            // Ladder only: keep the legacy freeze demo coin.
-            this.gameLogic.attachCoinBehavior(spawnedCoins[spawnedCoins.length - 1], 'FreezeBehavior');
-        }
-
         this.gameLogic.beginLevel();
         this.gameLogic.waitingPlayerOperation();
+        this._applyActiveMeme();
 
         // 更新 UI 关卡显示 + 恢复游玩 HUD（避免 Win/Fail 残留）
         this.uiManager.setLevel(this._levelIndex + 1);
         this.uiManager.setScore(0);
         this.onGameStart();
 
+        // Keep the exact same visual display as playing that stage (including DVD on Stage 3+).
+        DvdBackdrop.setActive(this._levelIndex + 1 >= 3);
+        this.gameLogic.inputLocked = GameScene.exampleStageMode;
+        this._exampleCoins = spawnedCoins.slice();
+        if (GameScene.exampleStageMode) {
+            LevelGuideHUD.hide();
+            this.tutorialManager?.skipTutorial();
+            this._exampleSavedShots = StageWinReplay.load(this._levelIndex + 1, spawnedCoins.length);
+            this._exampleShotIdx = 0;
+            this._startStageExampleAutoPlay();
+            return;
+        }
+        // Real play: record clean winning shots so future "▶" replays the exact winning clear!
+        if (GameScene.mode === GameMode.Level) {
+            StageWinReplay.beginAttempt();
+            this.gameLogic.onShotLaunch = (coin: Node) => {
+                this._onShotLaunch(coin);
+                if (GameScene.exampleStageMode) return;
+                const idx = this._exampleCoins.indexOf(coin);
+                const v = this.gameLogic.lastLaunchVelocity;
+                if (idx >= 0) StageWinReplay.pushShot(idx, v.x, v.y);
+            };
+            this.gameLogic.onShotRewind = () => {
+                if (!GameScene.exampleStageMode) StageWinReplay.popRewoundShot();
+            };
+        }
+        this._destroyExampleHud();
+        if (GameScene.mode === GameMode.Level) LevelGuideHUD.ensure();
+        else LevelGuideHUD.hide();
+
         // Campaign only: guided tutorial on stages 1–4 (+ block/mud intro). Never in Ladder.
+        const stageCfg = getStage(this._levelIndex + 1);
         if (GameScene.mode === GameMode.Level && this._levelIndex >= 0 && this.tutorialManager
-            && isTutorialStage(this._levelIndex + 1)) {
+            && (isTutorialStage(this._levelIndex + 1) || !!stageCfg?.introduces?.length)) {
             this.tutorialManager.skipTutorial();
             this.tutorialManager.gameLogic = this.gameLogic;
             this.tutorialManager.uiManager = this.uiManager;
@@ -554,12 +1178,25 @@ export class GameScene extends Component {
             const steps = this._buildTutorialSteps(data);
             if (steps.length > 0) {
                 this.tutorialManager.startTutorial(steps);
+                // Same frame as the level appears: snap, don't visibly zoom into the tutorial framing.
+                this._fitCamera();
             }
         }
     }
 
+    /**
+     * Destroy only physics coins. coinGroup also hosts WorldStats / RunAura / DragArrow,
+     * which their owners cache by reference; detaching them made those overlays vanish
+     * after the first retry while the orphaned coins kept their tweens alive.
+     */
     private clearCoins(){
-        this.gameLogic.coinGroup.removeAllChildren();
+        const group = this.gameLogic.coinGroup;
+        for (const child of group.children.slice()) {
+            if (!child.getComponent(RigidBody2D)) continue;
+            Tween.stopAllByTarget(child);
+            child.removeFromParent();
+            child.destroy();
+        }
     }
 
     /** 加载下一关，或显示最终胜利 */
@@ -568,8 +1205,8 @@ export class GameScene extends Component {
         if (LevelManager.isScratchPack()) {
             this.gameLogic.enabled = false;
             this.uiManager.prepareEndGameOverlay('win');
-            this.uiManager.uiWin.show(this.level, this.gameLogic.score, 0);
-            this.uiManager.uiWin.setNextEnabled(false);
+            this.uiManager.uiWin?.show(this.level, this.gameLogic.score, 0);
+            this.uiManager.uiWin?.setNextEnabled(false);
             return;
         }
         this._levelIndex++;
@@ -601,16 +1238,390 @@ export class GameScene extends Component {
             // 最后一关通关，显示最终胜利
             this.gameLogic.enabled = false;
             this.uiManager.prepareEndGameOverlay('win');
-            this.uiManager.uiWin.show(this.level, this.gameLogic.score, 0);
-            this.uiManager.uiWin.setNextEnabled(false);
+            this.uiManager.uiWin?.show(this.level, this.gameLogic.score, 0);
+            this.uiManager.uiWin?.setNextEnabled(false);
         }
     }
 
     onDestroy() {
+        this._exampleToken++;
+        this.unschedule(this._onExampleTick);
+        GameScene.exampleStageMode = false;
+        this._destroyExampleHud();
+        AndroidBack.clearHandler(this._onAndroidBack);
         input.off(Input.EventType.KEY_DOWN, this._onKeyDown, this);
+        screen.off('window-resize', this._fitCameraSoon, this);
+        view.off('design-resolution-changed', this._fitCameraSoon, this);
+        if (this.gameLogic?.isValid) {
+            this.gameLogic.uiTapBlocker = null;
+            this.gameLogic.onShotLaunch = null;
+            this.gameLogic.onShotRewind = null;
+            this.gameLogic.ladder = null;
+        }
+        if (this.tutorialManager?.isValid) this.tutorialManager.onLayoutChanged = null;
+    }
+
+    /**
+     * Android Back in a match, most-specific first:
+     * open dialog → Cancel; reward popup → skip; result panel → its home button;
+     * playing → the same quit-confirm as the on-screen back arrow.
+     */
+    private _onAndroidBack = (): boolean => {
+        if (UITweens.isNavigating) return true;
+        if (LevelGuideHUD.closeIfOpen()) return true;
+        const ui = this.uiManager;
+        if (!ui) return false;
+        if (ui.uiConfirm?.isOpen) {
+            ui.uiConfirm.cancel();
+            return true;
+        }
+        const popup = MemeRewardPopup.instance;
+        if (popup?.isValid && popup.node.activeInHierarchy) {
+            popup.dismiss();
+            return true;
+        }
+        if (ui.uiWin?.node.activeInHierarchy) {
+            ui.uiWin.onBtnHomeClick?.();
+            return true;
+        }
+        if (ui.uiRank?.node.activeInHierarchy) {
+            ui.uiRank.close();
+            return true;
+        }
+        if (ui.uiFail?.node.activeInHierarchy) {
+            ui.uiFail.close();
+            ui.uiFail.onBtnHomeClick?.();
+            return true;
+        }
+        ui.onBack?.();
+        return true;
+    };
+
+    // ── Live In-Engine Stage Example Auto-Play (matches Ladder Example UX) ──
+
+    private _startStageExampleAutoPlay(): void {
+        this._exampleToken++;
+        this._exampleBusy = false;
+        this._buildExampleHud();
+        this.unschedule(this._onExampleTick);
+        this.schedule(this._onExampleTick, 0.25, undefined, 0.45);
+    }
+
+    private _onExampleTick = (): void => {
+        if (!this.node?.isValid || !GameScene.exampleStageMode) {
+            this.unschedule(this._onExampleTick);
+            return;
+        }
+        this.gameLogic?.resetIdleTimer();
+        this._stepStageExample(this._exampleToken);
+    };
+
+    private _stepStageExample(token: number): void {
+        const gl = this.gameLogic;
+        if (!gl?.isValid || !gl.coinGroup?.isValid || this._exampleBusy) return;
+        if (gl.isAwaitingTapRewind) {
+            this._exampleShotIdx = Math.max(0, this._exampleShotIdx - 1);
+            gl.startTimeReverse();
+            return;
+        }
+        if (!gl.isWaitingPlayer) return;
+
+        // Collect all live physics coins
+        const coins: Node[] = [];
+        let lockedShooter: Node | null = null;
+        for (const c of gl.coinGroup.children) {
+            if (!c?.isValid || !c.active) continue;
+            const ctrl = c.getComponent(CoinController);
+            if (!ctrl || ctrl.isKnockingOut) continue;
+            coins.push(c);
+            if (ctrl.allowedOperation && !lockedShooter) lockedShooter = c;
+        }
+        if (coins.length < 2) return;
+        if (!lockedShooter && gl.hasPendingShooter) return;
+
+        // 0. If we have a saved winning clear for this stage, replay that exact shot directly!
+        const saved = this._exampleSavedShots?.[this._exampleShotIdx] ?? null;
+        if (saved) {
+            const savedShooter = this._exampleCoins[saved.coinIndex];
+            if (savedShooter?.isValid && savedShooter.active
+                && (!lockedShooter || savedShooter.getComponent(CoinController)?.allowedOperation)) {
+                const shotNo = this._exampleShotIdx + 1;
+                const isFinalShot = coins.length === 2;
+                if (this._exampleTipLbl?.isValid) {
+                    const { tip } = this._stageTipsAndTricks(Math.max(1, this._levelIndex + 1));
+                    this._exampleTipLbl.string = isFinalShot ? `Final Shot! K.O. · ${tip}` : `Shot ${shotNo} · ${tip}`;
+                }
+                this._exampleBusy = true;
+                const spd = Math.max(1, Math.hypot(saved.vx, saved.vy));
+                const pull = Math.min(340, Math.max(120, spd / Math.max(0.5, gl.velocityFactor)));
+                gl.drawAimLine(
+                    savedShooter.position.x,
+                    savedShooter.position.y,
+                    (saved.vx / spd) * pull,
+                    (saved.vy / spd) * pull,
+                    savedShooter,
+                );
+                this.scheduleOnce(() => {
+                    if (token !== this._exampleToken || !this.node?.isValid || !GameScene.exampleStageMode) return;
+                    gl.clearAimLine();
+                    this._exampleBusy = false;
+                    if (!savedShooter?.isValid || !savedShooter.active || !gl.isWaitingPlayer) return;
+                    this._exampleShotIdx++;
+                    gl.launchCoin(savedShooter, new Vec2(saved.vx, saved.vy));
+                }, 0.45);
+                return;
+            }
+            // Saved shot no longer matches the live board; fall back cleanly to the solver.
+            this._exampleSavedShots = null;
+        }
+
+        // 1. Prefer the exact authored winning route from CampaignConfig (Stages 1–4)
+        const stageCfg = getStage(this._levelIndex + 1);
+        const drags = stageCfg?.tutorial?.drags ?? [];
+        let shooter: Node | null = null;
+        let bestTarget: Node | null = null;
+
+        if (drags.length > 0 && this._exampleShotIdx < drags.length) {
+            const planned = drags[this._exampleShotIdx];
+            const ps = this._exampleCoins[planned.source];
+            const pt = this._exampleCoins[planned.target];
+            if (ps?.isValid && ps.active && pt?.isValid && pt.active && ps !== pt) {
+                // Only use planned source if it's currently allowed (opening shot or matches relay lock)
+                if (!lockedShooter || ps.getComponent(CoinController)?.allowedOperation) {
+                    shooter = ps;
+                    bestTarget = pt;
+                }
+            }
+        }
+
+        // 2. General winning solver (Stages 5+ or fallback): pick cleanest unobstructed shot
+        if (!shooter) shooter = lockedShooter ?? coins[0];
+        const targets = coins.filter((c) => c !== shooter);
+        const blockers = gl.getBlockerCircles();
+        const r = gl.coinRadius;
+
+        if (!bestTarget || !bestTarget.isValid || !bestTarget.active || bestTarget === shooter) {
+            let bestScore = Infinity;
+            bestTarget = targets[0];
+            for (const t of targets) {
+                const dxT = t.position.x - shooter.position.x;
+                const dyT = t.position.y - shooter.position.y;
+                const d = Math.hypot(dxT, dyT);
+                const clearCoins = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, shooter!.position, t.position) >= r * 2.15);
+                const clearBlks = blockers.every((b) => this._segPointDist(b.x, b.y, shooter!.position, t.position) >= b.r + r * 1.1);
+                // Penalize shots where another coin sits directly behind `t` (risk of chain foul)
+                const uxT = dxT / Math.max(1, d);
+                const uyT = dyT / Math.max(1, d);
+                const behindEnd = new Vec3(t.position.x + uxT * 180, t.position.y + uyT * 180, 0);
+                const clearBehind = targets.every((o) => o === t || this._segPointDist(o.position.x, o.position.y, t.position, behindEnd) >= r * 2.1);
+
+                const penalty = (clearCoins ? 0 : 10000) + (clearBlks ? 0 : 10000) + (clearBehind ? 0 : 600);
+                const score = d + penalty;
+                if (score < bestScore) {
+                    bestScore = score;
+                    bestTarget = t;
+                }
+            }
+        }
+
+        // Update top banner with live shot progress + tip
+        const shotNo = this._exampleShotIdx + 1;
+        const isFinalShot = coins.length === 2;
+        if (this._exampleTipLbl?.isValid) {
+            const { tip } = this._stageTipsAndTricks(Math.max(1, this._levelIndex + 1));
+            this._exampleTipLbl.string = isFinalShot ? `Final Shot! K.O. · ${tip}` : `Shot ${shotNo} · ${tip}`;
+        }
+
+        // Show crisp aim line so the player clearly sees the winning shot before launch
+        this._exampleBusy = true;
+        const dx = bestTarget.position.x - shooter.position.x;
+        const dy = bestTarget.position.y - shooter.position.y;
+        const dist = Math.max(1, Math.hypot(dx, dy));
+        const ux = dx / dist;
+        const uy = dy / dist;
+        const pull = Math.min(340, Math.max(140, dist * 0.6));
+        gl.drawAimLine(shooter.position.x, shooter.position.y, ux * pull, uy * pull, shooter);
+
+        this.scheduleOnce(() => {
+            if (token !== this._exampleToken || !this.node?.isValid || !GameScene.exampleStageMode) return;
+            gl.clearAimLine();
+            this._exampleBusy = false;
+            if (!shooter?.isValid || !shooter.active || !gl.isWaitingPlayer) return;
+            // Controlled physics-matched speed: strong enough to hit cleanly, avoids blasting into chain fouls!
+            const speed = Math.min(1180, Math.max(480, dist * 3.2 + 160));
+            this._exampleShotIdx++;
+            gl.launchCoin(shooter, new Vec2(ux * speed, uy * speed));
+        }, 0.5);
+    }
+
+    private _segPointDist(px: number, py: number, a: Vec3, b: Vec3): number {
+        const vx = b.x - a.x;
+        const vy = b.y - a.y;
+        const len2 = vx * vx + vy * vy;
+        if (len2 < 1e-6) return Math.hypot(px - a.x, py - a.y);
+        const t = Math.max(0, Math.min(1, ((px - a.x) * vx + (py - a.y) * vy) / len2));
+        return Math.hypot(px - (a.x + t * vx), py - (a.y + t * vy));
+    }
+
+    private _buildExampleHud(): void {
+        this._destroyExampleHud();
+        const uiCanvas = director.getScene()?.getChildByName('UICanvas');
+        if (!uiCanvas?.isValid) return;
+
+        // Top-center Example banner with stage-specific Tips & Tricks (matches Ladder's EXAMPLE banner)
+        const banner = new Node('StageExample_Banner');
+        banner.layer = uiCanvas.layer;
+        uiCanvas.addChild(banner);
+        const bw = 490;
+        const bh = 86;
+        banner.addComponent(UITransform).setContentSize(bw, bh);
+        const bwgt = banner.addComponent(Widget);
+        bwgt.isAlignTop = true;
+        bwgt.isAbsoluteTop = true;
+        bwgt.top = 10 + HudSafeArea.insets().top;
+        bwgt.isAlignHorizontalCenter = true;
+        bwgt.horizontalCenter = 0;
+        bwgt.updateAlignment();
+
+        banner.angle = -1.2;
+        const bg = banner.addComponent(Graphics);
+        SketchDraw.box(bg, -bw / 2, -bh / 2, bw, bh, SKETCH_YELLOW, 301, {
+            paperBase: true,
+            scribbleDensity: 13,
+            inkWidth: 2.8,
+            wobble: 2.8,
+        });
+
+        const stageNum = Math.max(1, this._levelIndex + 1);
+        const { tip, trick } = this._stageTipsAndTricks(stageNum);
+        this._makeExampleLbl(banner, 0, 26, bw - 24, 14, new Color(84, 72, 62, 240), `STAGE ${stageNum} · WIN EXAMPLE`);
+        const tipLbl = this._makeExampleLbl(banner, 0, 2, bw - 26, 17, SKETCH_INK, tip);
+        tipLbl.overflow = Label.Overflow.SHRINK;
+        this._exampleTipLbl = tipLbl;
+        const trickLbl = this._makeExampleLbl(banner, 0, -22, bw - 26, 14, new Color(64, 56, 48, 235), trick);
+        trickLbl.overflow = Label.Overflow.SHRINK;
+        this._exampleBanner = banner;
+
+        // Bottom-center "Play Now" button (exact same style as Ladder's Play Now!)
+        const btn = new Node('StageExample_PlayNow');
+        btn.layer = uiCanvas.layer;
+        uiCanvas.addChild(btn);
+        const pw = 196;
+        const ph = 58;
+        btn.addComponent(UITransform).setContentSize(pw, ph);
+        const pwgt = btn.addComponent(Widget);
+        pwgt.isAlignBottom = true;
+        pwgt.isAbsoluteBottom = true;
+        pwgt.bottom = 18 + HudSafeArea.insets().bottom;
+        pwgt.isAlignHorizontalCenter = true;
+        pwgt.horizontalCenter = 0;
+        pwgt.updateAlignment();
+
+        btn.angle = 1.8;
+        const pg = btn.addComponent(Graphics);
+        SketchDraw.box(pg, -pw / 2, -ph / 2, pw, ph, SKETCH_BLUE, 302, {
+            paperBase: false,
+            scribbleDensity: 8,
+            inkWidth: 2.8,
+            wobble: 2.6,
+        });
+
+        this._makeExampleLbl(btn, 0, 0, pw - 16, 24, SKETCH_INK, 'Play Now');
+        btn.on(Node.EventType.TOUCH_END, (e: { propagationStopped: boolean }) => {
+            e.propagationStopped = true;
+            this._exampleToken++;
+            this.unschedule(this._onExampleTick);
+            GameScene.exampleStageMode = false;
+            this.gameLogic.inputLocked = false;
+            this._destroyExampleHud();
+            const cur = LevelManager.getCurrent();
+            if (cur) this._initFromLevel(cur);
+        }, this);
+        this._examplePlayBtn = btn;
+    }
+
+    private _stageTipsAndTricks(stageNum: number): { tip: string; trick: string } {
+        if (stageNum === 1) {
+            return {
+                tip: 'Tip: Hit ONLY 1 coin — Green ring = clean, Red = 2-coin foul!',
+                trick: 'Trick: Use soft power so your next shooter stops in a clear lane.',
+            };
+        }
+        if (stageNum === 2) {
+            return {
+                tip: 'Tip: Bounce off a rail before hitting for 1-RAIL BANK ×2!',
+                trick: 'Trick: Use the rail dots & grid (A–H, 1–5) to line up clean banks.',
+            };
+        }
+        if (stageNum === 3) {
+            return {
+                tip: 'Tip: Same-color DVD pushes flying coins (safe while aiming)!',
+                trick: 'Trick: Release right after the DVD passes your lane for a clean chain.',
+            };
+        }
+        if (stageNum === 4) {
+            return {
+                tip: 'Tip: Plan your full relay route around mud & pillars first.',
+                trick: 'Trick: Avoid mud traps — they kill speed and leave awkward angles.',
+            };
+        }
+        if (stageNum <= 8) {
+            return {
+                tip: 'Tip: Freeze Cat stops your striker dead on impact!',
+                trick: 'Trick: Hit Freeze Cat cleanly so it parks safely away from other coins.',
+            };
+        }
+        if (stageNum <= 12) {
+            return {
+                tip: 'Tip: FlashStep Uncle dodges sideways twice before you can hit him!',
+                trick: 'Trick: Aim slightly off-center or bank off a rail to catch him.',
+            };
+        }
+        if (stageNum <= 16) {
+            return {
+                tip: 'Tip: Knockback blasts your striker backwards on contact!',
+                trick: 'Trick: Make sure no 2nd coin is behind you to avoid a rebound foul.',
+            };
+        }
+        return {
+            tip: 'Tip: Magnet bends nearby shots mid-air!',
+            trick: 'Trick: Aim wide around blockers and let Magnet curve you into the target.',
+        };
+    }
+
+    private _destroyExampleHud(): void {
+        if (this._exampleBanner?.isValid) this._exampleBanner.destroy();
+        if (this._examplePlayBtn?.isValid) this._examplePlayBtn.destroy();
+        this._exampleBanner = null;
+        this._examplePlayBtn = null;
+        this._exampleTipLbl = null;
+    }
+
+    private _makeExampleLbl(parent: Node, x: number, y: number, w: number, size: number, color: Color, text: string): Label {
+        const n = new Node('Lbl');
+        n.layer = parent.layer;
+        parent.addChild(n);
+        n.setPosition(x, y, 0);
+        n.addComponent(UITransform).setContentSize(w, size + 8);
+        const lbl = n.addComponent(Label);
+        lbl.useSystemFont = true;
+        lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Arial';
+        lbl.fontSize = size;
+        lbl.lineHeight = size + 4;
+        lbl.isBold = true;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        lbl.color = color;
+        lbl.enableOutline = true;
+        lbl.outlineColor = new Color(255, 252, 240, 210);
+        lbl.outlineWidth = 2;
+        lbl.string = text;
+        return lbl;
     }
 
     private _onKeyDown(event: EventKeyboard) {
+        // Debug hotkeys (panel toggle, skin swap) are dev-only.
+        if (JuiceKit.isRelease) return;
         if (event.keyCode === KeyCode.KEY_Q && this._debugPanel) {
             this._debugPanel.active = !this._debugPanel.active;
         }
@@ -672,8 +1683,8 @@ export class GameScene extends Component {
             }
             this._memesConfig = (data as any) ?? {};
             CoinController.setMemesConfig(this._memesConfig);
-            // 关卡模式的硬币在生成时已按 class 应用；天梯模式硬币没有 class，统一使用开局 coinId
-            if (!LevelManager.getCurrent() || GameScene.mode === GameMode.Ladder) {
+            // 关卡模式的硬币在生成时已按 class 应用；无 level（天梯/随机）时统一使用开局 coinId
+            if (!LevelManager.getCurrent()) {
                 this._applyCoinConfig(this.coinId);
             }
         });
@@ -705,6 +1716,8 @@ export class GameScene extends Component {
         for (const coin of this.gameLogic.coinGroup.children) {
             // 跳过炸弹硬币（保留 prefab 自带贴图）
             if (coin.getComponent(BombCoinMarker)) continue;
+            // Meme coins keep their own face (an async skin load must not repaint them).
+            if (coin.getComponent(MemeCoinTag)) continue;
             CoinController.applyMemeAppearance(coin, key);
         }
     }

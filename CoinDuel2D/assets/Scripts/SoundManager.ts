@@ -1,5 +1,25 @@
-import { _decorator, AudioClip, AudioSource, Component, director, Node, resources } from 'cc';
+import { _decorator, AudioClip, AudioSource, Component, director, Game, game, resources, sys } from 'cc';
 const { ccclass, property } = _decorator;
+
+const PREF_MUSIC = 'coinduel_music_on';
+const PREF_SFX = 'coinduel_sfx_on';
+
+function readPref(key: string, fallback: boolean): boolean {
+    try {
+        const raw = sys.localStorage.getItem(key);
+        return raw == null ? fallback : raw === '1';
+    } catch {
+        return fallback;
+    }
+}
+
+function writePref(key: string, on: boolean): void {
+    try {
+        sys.localStorage.setItem(key, on ? '1' : '0');
+    } catch {
+        // Private browsing: the toggle still works for this session.
+    }
+}
 
 @ccclass('SoundManager')
 export class SoundManager extends Component {
@@ -43,6 +63,12 @@ export class SoundManager extends Component {
     @property({ tooltip: 'BGM 目标音量 (0~1)', range: [0, 1, 0.01] })
     public bgmTargetVolume: number = 0.7;
 
+    @property({ tooltip: '同一音效最短重播间隔（毫秒），防止连锁碰撞叠音爆音' })
+    public minRepeatMs: number = 40;
+
+    @property({ tooltip: '变调音效同时发声上限' })
+    public maxPitchedVoices: number = 8;
+
     private audioSource: AudioSource = null;
     /** 专门用于拖拽方向循环音效的独立 AudioSource（避免与主音效冲突） */
     private _dirLoopSource: AudioSource = null;
@@ -52,11 +78,18 @@ export class SoundManager extends Component {
     private _bgmSource: AudioSource = null;
     private _pitchCtx: any = null;
     private readonly _pitchBuffers = new Map<string, any>();
+    private readonly _pitchLoading = new Map<string, Promise<any | null>>();
+    private _pitchVoices = 0;
+    private readonly _lastPlayAt = new Map<AudioClip, number>();
+    private _gameOverClip: AudioClip | null = null;
+    private _unlockHandler: (() => void) | null = null;
     private _currentBgmId: number = -1;
     /** 最近一次请求播放的 BGM id，关闭音乐后重新打开时恢复 */
     private _lastBgmId: number = 1;
-    /** 音乐开关（用户可通过 UI 切换） */
+    /** 音乐开关（持久化到 localStorage，刷新后保留） */
     private _musicEnabled: boolean = true;
+    /** 音效开关（持久化到 localStorage，刷新后保留） */
+    private _sfxEnabled: boolean = true;
     private _bgmFadeTimer: number = 0;
     private _bgmFadingIn: boolean = false;
     private _bgmFadingOut: boolean = false;
@@ -77,17 +110,45 @@ export class SoundManager extends Component {
         }
         // BGM 专用音源
         this._bgmSource = node.addComponent(AudioSource);
+
+        this._musicEnabled = readPref(PREF_MUSIC, true);
+        this._sfxEnabled = readPref(PREF_SFX, true);
+        this._bindAudioUnlock();
+        game.on(Game.EVENT_HIDE, this._onHide, this);
+        game.on(Game.EVENT_SHOW, this._onShow, this);
+    }
+
+    protected onDestroy(): void {
+        game.off(Game.EVENT_HIDE, this._onHide, this);
+        game.off(Game.EVENT_SHOW, this._onShow, this);
+        this._unbindAudioUnlock();
+        if (SoundManager.instance === this) SoundManager.instance = null;
     }
 
     protected update(dt: number): void {
         this._updateBGMFade(dt);
     }
 
+    // ── gating ──
+
+    /** Mute + per-clip repeat guard. Rapid chain hits / wall bounces otherwise stack into clipping. */
+    private _gate(clip: AudioClip): boolean {
+        if (!this._sfxEnabled) return false;
+        const now = Date.now();
+        const last = this._lastPlayAt.get(clip) ?? 0;
+        if (now - last < this.minRepeatMs) return false;
+        this._lastPlayAt.set(clip, now);
+        return true;
+    }
+
+    private _oneShot(clip: AudioClip | null): void {
+        if (!clip || !this.audioSource || !this._gate(clip)) return;
+        this.audioSource.playOneShot(clip);
+    }
+
     /** 硬币与硬币碰撞 */
     public playCollisionWall() {
-        if (this.collisionWall && this.audioSource) {
-            this.audioSource.playOneShot(this.collisionWall);
-        }
+        this._oneShot(this.collisionWall);
     }
 
     /**
@@ -99,7 +160,7 @@ export class SoundManager extends Component {
     }
 
     public playSecondaryCollision(pitchMultiplier = 1): void {
-        this._playPitched(this.secondaryCollision, pitchMultiplier);
+        this._playPitched(this.secondaryCollision, pitchMultiplier, 0.35);
     }
 
     /** 硬币发射 */
@@ -109,15 +170,11 @@ export class SoundManager extends Component {
 
     /** 爆炸音效 */
     public playExplosion() {
-        if (this.explosion && this.audioSource) {
-            this.audioSource.playOneShot(this.explosion);
-        }
+        this._oneShot(this.explosion);
     }
 
     public playCoinFall() {
-        if (this.coinfall && this.audioSource) {
-            this.audioSource.playOneShot(this.coinfall);
-        }
+        this._oneShot(this.coinfall);
     }
 
     /** 播放任意 AudioClip。第二個參數只在發射音要升調時使用。 */
@@ -126,34 +183,53 @@ export class SoundManager extends Component {
     }
 
     /** 原調走原來的一次性播放。升調時用 Web Audio 改 playbackRate。 */
-    private _playPitched(clip: AudioClip | null, pitchMultiplier: number): void {
-        if (!clip || !this.audioSource) return;
+    private _playPitched(clip: AudioClip | null, pitchMultiplier: number, volumeScale = 1): void {
+        if (!clip || !this.audioSource || !this._gate(clip)) return;
         const pitch = Math.min(2.4, Math.max(0.5, pitchMultiplier));
+        const vol = Math.min(1, Math.max(0, volumeScale));
         if (Math.abs(pitch - 1) <= 0.001) {
-            this.audioSource.playOneShot(clip);
+            this.audioSource.playOneShot(clip, vol);
             return;
         }
         const cached = this._cachedPitchBuffer(clip);
         if (cached) {
-            this._startPitched(cached, pitch);
+            this._startPitched(cached, pitch, vol);
             return;
         }
+        if (!this._pitchContext()) {
+            this.audioSource.playOneShot(clip, vol);
+            return;
+        }
+        this._decodeForPitch(clip).then((decoded) => {
+            if (!this.isValid) return;
+            if (decoded) this._startPitched(decoded, pitch, vol);
+            else this.audioSource?.playOneShot(clip, vol);
+        });
+    }
+
+    /** One fetch+decode per clip even when many pitched plays race on first use. */
+    private _decodeForPitch(clip: AudioClip): Promise<any | null> {
         const url = clip.nativeUrl;
         const ctx = this._pitchContext();
-        if (!url || !ctx) {
-            this.audioSource.playOneShot(clip);
-            return;
-        }
-        fetch(url)
+        if (!url || !ctx) return Promise.resolve(null);
+        const cached = this._pitchBuffers.get(url);
+        if (cached) return Promise.resolve(cached);
+        const inflight = this._pitchLoading.get(url);
+        if (inflight) return inflight;
+        const job = fetch(url)
             .then((res) => res.arrayBuffer())
             .then((data) => ctx.decodeAudioData(data))
             .then((decoded: any) => {
                 this._pitchBuffers.set(url, decoded);
-                this._startPitched(decoded, pitch);
+                return decoded;
             })
-            .catch(() => {
-                this.audioSource?.playOneShot(clip);
+            .catch(() => null)
+            .then((result: any) => {
+                this._pitchLoading.delete(url);
+                return result;
             });
+        this._pitchLoading.set(url, job);
+        return job;
     }
 
     private _pitchContext(): any | null {
@@ -161,7 +237,10 @@ export class SoundManager extends Component {
         const Ctor = host?.AudioContext || host?.webkitAudioContext;
         if (!Ctor) return null;
         if (!this._pitchCtx) this._pitchCtx = new Ctor();
-        if (this._pitchCtx.state === 'suspended') this._pitchCtx.resume();
+        if (this._pitchCtx.state === 'suspended' && !game.isPaused()) {
+            // Old webkitAudioContext returns undefined; rejection means "needs a gesture" (unlock retries).
+            Promise.resolve(this._pitchCtx.resume()).catch(() => null);
+        }
         return this._pitchCtx;
     }
 
@@ -173,31 +252,97 @@ export class SoundManager extends Component {
         return embedded ?? null;
     }
 
-    private _startPitched(buffer: any, pitch: number): void {
+    private _startPitched(buffer: any, pitch: number, volumeScale = 1): void {
         const ctx = this._pitchContext();
-        if (!ctx) return;
+        if (!ctx || !this._sfxEnabled) return;
+        if (this._pitchVoices >= this.maxPitchedVoices) return;
         const source = ctx.createBufferSource();
         source.buffer = buffer;
         source.playbackRate.value = pitch;
         const gain = ctx.createGain();
-        gain.gain.value = this.audioSource?.volume ?? 1;
+        gain.gain.value = (this.audioSource?.volume ?? 1) * volumeScale;
         source.connect(gain);
         gain.connect(ctx.destination);
+        this._pitchVoices++;
+        source.onended = () => {
+            this._pitchVoices = Math.max(0, this._pitchVoices - 1);
+            source.disconnect();
+            gain.disconnect();
+        };
         source.start();
+    }
+
+    // ── web-mobile audio unlock ──
+
+    /**
+     * iOS Safari / Android Chrome only let an AudioContext start inside a real user
+     * gesture. Pitched SFX use our own context, so resume it (and play one silent
+     * sample) on the first tap, then pre-decode the hot clips so the first combo
+     * hit is not delayed by a fetch.
+     */
+    private _bindAudioUnlock(): void {
+        if (typeof window === 'undefined' || this._unlockHandler) return;
+        const handler = () => {
+            const ctx = this._pitchContext();
+            if (!ctx) {
+                this._unbindAudioUnlock();
+                return;
+            }
+            try {
+                const src = ctx.createBufferSource();
+                src.buffer = ctx.createBuffer(1, 1, 22050);
+                src.connect(ctx.destination);
+                src.start(0);
+            } catch {
+                // Some browsers reject a 1-sample buffer; resume() alone is enough there.
+            }
+            Promise.resolve(ctx.resume?.()).catch(() => null).then(() => {
+                if (ctx.state !== 'running') return;
+                this._unbindAudioUnlock();
+                for (const clip of [this.collisionCoin, this.secondaryCollision, this.shot]) {
+                    if (clip) void this._decodeForPitch(clip);
+                }
+            });
+        };
+        this._unlockHandler = handler;
+        for (const type of ['touchend', 'pointerup', 'mousedown', 'keydown']) {
+            window.addEventListener(type, handler, true);
+        }
+    }
+
+    private _unbindAudioUnlock(): void {
+        const handler = this._unlockHandler;
+        if (!handler || typeof window === 'undefined') return;
+        for (const type of ['touchend', 'pointerup', 'mousedown', 'keydown']) {
+            window.removeEventListener(type, handler, true);
+        }
+        this._unlockHandler = null;
+    }
+
+    private _onHide(): void {
+        if (this._pitchCtx?.state === 'running') Promise.resolve(this._pitchCtx.suspend()).catch(() => null);
+    }
+
+    private _onShow(): void {
+        if (this._pitchCtx?.state === 'suspended') Promise.resolve(this._pitchCtx.resume()).catch(() => null);
     }
 
     /** 游戏结束音效 */
     public playGameOver(): void {
+        if (this._gameOverClip) {
+            this._oneShot(this._gameOverClip);
+            return;
+        }
         resources.load('sounds/gameover', AudioClip, (err: any, clip: AudioClip) => {
-            if (!err && clip && this.audioSource) {
-                this.audioSource.playOneShot(clip);
-            }
+            if (err || !clip || !this.isValid) return;
+            this._gameOverClip = clip;
+            this._oneShot(clip);
         });
     }
 
     /** 播放一次拖拽音效（若已在播放则跳过） */
     public startCoinDrag(): void {
-        if (!this.coindrag || !this.audioSource) return;
+        if (!this._sfxEnabled || !this.coindrag || !this.audioSource) return;
         if (this.audioSource.playing) return;
         this.audioSource.clip = this.coindrag;
         this.audioSource.play();
@@ -205,32 +350,27 @@ export class SoundManager extends Component {
 
     /** 播放一次拒绝音效（one-shot，可与拖拽音效叠加） */
     public startNegative(): void {
-        if (!this.negative || !this.audioSource) return;
-        this.audioSource.playOneShot(this.negative);
+        this._oneShot(this.negative);
     }
 
     /** 开始循环播放拖拽增加音效（若已在循环则跳过，不刷屏） */
     public startDragIncreaseLoop(): void {
-        if (this.dragIncrease && this._dirLoopSource) {
-            if (this._dirLoopClip === this.dragIncrease && this._dirLoopSource.playing) return;
-            this._dirLoopSource.stop();
-            this._dirLoopSource.clip = this.dragIncrease;
-            this._dirLoopSource.loop = true;
-            this._dirLoopSource.play();
-            this._dirLoopClip = this.dragIncrease;
-        }
+        this._startDirLoop(this.dragIncrease);
     }
 
     /** 开始循环播放拖拽减少音效（若已在循环则跳过，不刷屏） */
     public startDragDecreaseLoop(): void {
-        if (this.dragDecrease && this._dirLoopSource) {
-            if (this._dirLoopClip === this.dragDecrease && this._dirLoopSource.playing) return;
-            this._dirLoopSource.stop();
-            this._dirLoopSource.clip = this.dragDecrease;
-            this._dirLoopSource.loop = true;
-            this._dirLoopSource.play();
-            this._dirLoopClip = this.dragDecrease;
-        }
+        this._startDirLoop(this.dragDecrease);
+    }
+
+    private _startDirLoop(clip: AudioClip | null): void {
+        if (!this._sfxEnabled || !clip || !this._dirLoopSource) return;
+        if (this._dirLoopClip === clip && this._dirLoopSource.playing) return;
+        this._dirLoopSource.stop();
+        this._dirLoopSource.clip = clip;
+        this._dirLoopSource.loop = true;
+        this._dirLoopSource.play();
+        this._dirLoopClip = clip;
     }
 
     /** 停止拖拽方向循环音效 */
@@ -244,7 +384,27 @@ export class SoundManager extends Component {
 
     /** 松开音效 */
     public playDragRelease(): void {
-        if (this.dragRelease && this.audioSource) this.audioSource.playOneShot(this.dragRelease);
+        this._oneShot(this.dragRelease);
+    }
+
+    /** 音效开关是否开启 */
+    public get sfxEnabled(): boolean {
+        return this._sfxEnabled;
+    }
+
+    /** 设置音效开关并持久化；关闭时立即停掉正在响的拖拽音 */
+    public setSfxEnabled(enabled: boolean): boolean {
+        this._sfxEnabled = enabled;
+        writePref(PREF_SFX, enabled);
+        if (!enabled) {
+            this.stopDragDirectionLoop();
+            if (this.audioSource?.playing) this.audioSource.stop();
+        }
+        return this._sfxEnabled;
+    }
+
+    public toggleSfx(): boolean {
+        return this.setSfxEnabled(!this._sfxEnabled);
     }
 
     /** 音乐开关是否开启 */
@@ -252,9 +412,10 @@ export class SoundManager extends Component {
         return this._musicEnabled;
     }
 
-    /** 设置音乐开关；开启时恢复最近一首 BGM */
+    /** 设置音乐开关并持久化；开启时恢复最近一首 BGM */
     public setMusicEnabled(enabled: boolean): boolean {
         this._musicEnabled = enabled;
+        writePref(PREF_MUSIC, enabled);
         if (enabled) {
             this.playBGM(this._lastBgmId);
         } else {
@@ -310,8 +471,8 @@ export class SoundManager extends Component {
                 return;
             }
             if (!this._bgmSource) return;
-            // 加载期间用户可能已关闭音乐
-            if (!this._musicEnabled) return;
+            // 加载期间用户可能已关闭音乐，或已请求了另一首
+            if (!this._musicEnabled || id !== this._lastBgmId) return;
             this._bgmSource.stop();
             this._bgmSource.clip = clip;
             this._bgmSource.loop = true;
@@ -355,5 +516,3 @@ export class SoundManager extends Component {
         }
     }
 }
-
-

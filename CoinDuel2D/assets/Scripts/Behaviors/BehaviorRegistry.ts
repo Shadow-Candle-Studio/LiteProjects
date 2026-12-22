@@ -28,4 +28,12 @@ export class BehaviorRegistry {
         if (existing) return existing;
         return node.addComponent(Ctor);
     }
+
+    /** Remove a registered behavior from a node (used when swapping codex abilities). */
+    public static detach(node: Node, id: string): void {
+        const Ctor = BehaviorRegistry._ctors.get(id);
+        if (!Ctor) return;
+        const comp = node.getComponent(Ctor);
+        if (comp) comp.destroy();
+    }
 }

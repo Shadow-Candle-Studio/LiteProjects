@@ -94,9 +94,9 @@ if (!token) {
   }];
 }
 
-const owner = String(cfg.owner || 'Meyyds34555343');
+const owner = String(cfg.owner || 'Shadow-Candle-Studio');
 const repo = String(cfg.repo || 'LiteProjects');
-const branch = String(cfg.branch || 'behavior-scratch');
+const branch = String(cfg.branch || 'main');
 const texPath = 'cdn/textures/' + memeId + '.' + ext;
 const memePath = 'cdn/memes/' + memeId + '.json';
 const indexPath = 'cdn/memes/index.json';

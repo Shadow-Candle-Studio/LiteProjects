@@ -47,6 +47,23 @@
                 "idle": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/demo_flash.png"
             },
             "memeId": "demo_flash"
+        },
+        {
+            "type": "coin",
+            "class": 6,
+            "x": -60,
+            "y": 120,
+            "canshot": true,
+            "radius": 32,
+            "behavior": "FreezeBehavior",
+            "behaviors": [
+                "FreezeBehavior"
+            ],
+            "memeId": "maodie_cat_01",
+            "skin": {
+                "default": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/maodie_cat_01.png",
+                "idle": "https://cdn.jsdelivr.net/gh/Meyyds34555343/LiteProjects@behavior-scratch/cdn/textures/maodie_cat_01.png"
+            }
         }
     ]
 }

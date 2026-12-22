@@ -50,7 +50,9 @@ export const PRESET_WALL_SKINS: Record<string, string> = {
 export const PRESET_SFX: Record<string, string> = {
     shot: 'sounds/shot',
     coinfall: 'sounds/coinfall',
-    collision: 'sounds/collision',
+    // Was 'sounds/collision', but the shipped file is collision_coin.wav, so
+    // that key silently failed resources.load().
+    collision: 'sounds/collision_coin',
 };
 
 export class DynamicAssetLoader {

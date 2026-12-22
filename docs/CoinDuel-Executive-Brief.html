@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>CoinDuel 美術工作台 — 管理層簡報</title>
+<style>
+  @page { size: A4; margin: 15mm 14mm 16mm; }
+  * { box-sizing: border-box; }
+  body {
+    font: 10.5pt/1.7 "Microsoft JhengHei", "PingFang TC", "Noto Sans CJK TC", sans-serif;
+    color: #1f2430; margin: 0; background: #fff;
+  }
+  h1 { font-size: 19pt; margin: 0 0 3px; color: #16324f; letter-spacing: .2px; }
+  .lead { color: #5b6474; font-size: 9.6pt; margin-bottom: 16px; }
+  h2 {
+    font-size: 12.5pt; margin: 20px 0 8px; color: #16324f;
+    padding-bottom: 4px; border-bottom: 1.6px solid #d6dbe6; page-break-after: avoid;
+  }
+  h3 { font-size: 10.6pt; margin: 13px 0 4px; color: #22334d; page-break-after: avoid; }
+  p { margin: 0 0 8px; }
+  ul, ol { margin: 0 0 9px; padding-left: 19px; }
+  li { margin-bottom: 4px; }
+  code {
+    font: 9pt Consolas, monospace; background: #eef1f6;
+    padding: 1px 4px; border-radius: 3px; color: #2b3a55;
+  }
+  table { border-collapse: collapse; width: 100%; margin: 0 0 11px; font-size: 9.4pt; }
+  th, td { border: 1px solid #d6dbe6; padding: 6px 9px; text-align: left; vertical-align: top; }
+  th { background: #eef2f8; font-weight: 700; color: #16324f; }
+
+  /* callouts */
+  .box {
+    border-radius: 0 5px 5px 0; padding: 10px 13px; margin: 0 0 11px;
+    font-size: 9.7pt; line-height: 1.62;
+  }
+  .blue   { background: #eef4fb; border-left: 3.5px solid #2f6fb5; }
+  .green  { background: #edf8f1; border-left: 3.5px solid #26965a; }
+  .amber  { background: #fdf6e7; border-left: 3.5px solid #d99a0b; }
+  .red    { background: #fdeeee; border-left: 3.5px solid #c9453f; }
+  .box strong:first-child { display: block; margin-bottom: 3px; }
+
+  /* KPI strip */
+  .kpis { display: flex; gap: 10px; margin: 0 0 14px; }
+  .kpi {
+    flex: 1; background: #f6f8fc; border: 1px solid #dfe5ef;
+    border-radius: 8px; padding: 11px 12px; text-align: center;
+  }
+  .kpi .n { font-size: 17pt; font-weight: 700; color: #2f6fb5; line-height: 1.15; }
+  .kpi .l { font-size: 8.4pt; color: #66707f; margin-top: 3px; line-height: 1.4; }
+
+  /* flow */
+  .flow {
+    font: 9pt/1.85 Consolas, monospace; background: #f6f8fc;
+    border: 1px solid #dfe5ef; border-radius: 6px; padding: 12px 14px;
+    margin: 0 0 11px; page-break-inside: avoid; color: #2b3a55;
+  }
+  .pagebreak { page-break-before: always; }
+  /* keep a heading glued to the content that follows it */
+  h2 { break-after: avoid; }
+  table, .flow, .box, .kpis { break-inside: avoid; }
+  .keep { break-inside: avoid; page-break-inside: avoid; }
+
+  /* tighten the flow diagrams a little so sections fit together */
+  .flow { line-height: 1.7; padding: 10px 13px; }
+  footer {
+    position: fixed; bottom: -11mm; left: 0; right: 0;
+    font-size: 7.6pt; color: #9aa3b2; text-align: center;
+  }
+  .tight li { margin-bottom: 2px; }
+  .em { color: #16324f; font-weight: 700; }
+</style>
+</head>
+<body>
+
+<footer>CoinDuel 美術工作台 · 管理層簡報</footer>
+
+<h1>CoinDuel 美術工作台</h1>
+<div class="lead">給管理層的一頁說明 · 這套系統是什麼、解決什麼問題、目前狀態</div>
+
+<h2>一句話說明</h2>
+
+<div class="box blue">
+<strong>美術人員把生成好的圖片丟進雲端資料夾，剩下的檢查、修圖、歸檔、記錄全部自動完成。</strong>
+不需要美術學新軟體，也不需要工程師盯著。所有素材的品質標準統一放在一張 Google 表格裡，改了表格就改了標準。
+</div>
+
+<h2>它解決什麼問題</h2>
+
+<p>公司使用的 AI 繪圖工具<strong>沒有提供程式介面</strong>，只能由人開啟網頁、上傳參考圖、貼上提示詞、按下生成。這一步無法自動化。</p>
+
+<p>但「生成之後」的工作原本全是人力：</p>
+
+<table>
+<tr><th style="width:31%">原本的做法</th><th style="width:31%">問題</th><th>現在</th></tr>
+<tr>
+  <td>美術手動去白背景</td>
+  <td>每張 3–5 分鐘，邊緣常有白邊殘留</td>
+  <td>自動去背，保留描邊與高光</td>
+</tr>
+<tr>
+  <td>主管逐張目視檢查</td>
+  <td>標準在主觀判斷裡，每個人尺度不同</td>
+  <td>像素級判定，同一個標準對所有人</td>
+</tr>
+<tr>
+  <td>手動加陰影、統一風格</td>
+  <td>不同人做的素材光影方向不一致</td>
+  <td>統一光源與陰影，整批一致</td>
+</tr>
+<tr>
+  <td>用 Excel 或口頭追蹤進度</td>
+  <td>不知道哪張做了、哪張退回、為什麼退</td>
+  <td>表格自動記錄狀態與具體原因</td>
+</tr>
+</table>
+
+<h2>對公司的實際價值</h2>
+
+<div class="kpis">
+  <div class="kpi"><div class="n">~0 秒</div><div class="l">人工去背時間<br>（改為全自動）</div></div>
+  <div class="kpi"><div class="n">1 套</div><div class="l">品質標準<br>（不再因人不一致）</div></div>
+  <div class="kpi"><div class="n">100%</div><div class="l">每張素材<br>都有退回原因記錄</div></div>
+  <div class="kpi"><div class="n">0</div><div class="l">美術需要安裝的軟體</div></div>
+</div>
+
+<ul class="tight">
+  <li><span class="em">省人力</span>：去背、裁切、加陰影、歸檔，原本每張數分鐘，現在不用人做。</li>
+  <li><span class="em">品質可控</span>：合格與否由數字決定（尺寸、填充率、置中），不是「我覺得怪怪的」。</li>
+  <li><span class="em">可追溯</span>：每張圖什麼時候做的、過不過、不過是因為什麼，表格裡查得到。</li>
+  <li><span class="em">降低外包風險</span>：新加入的美術不用訓練，照表格提示詞做就會通過。</li>
+</ul>
+
+<h2>使用上有多簡單</h2>
+
+<div class="flow">① 打開 Google 表格，複製一格「提示詞」，下載一張「參考圖」
+        ↓
+② 到 AI 繪圖網頁：上傳參考圖、貼上提示詞、生成、下載
+        ↓
+③ 把檔案改名成指定的名稱，拖進 Drive 的「上傳」資料夾
+        ↓
+④ 等 1～2 分鐘，回表格看結果
+
+  結果只有兩種：
+     Done  → 通過，成品已經歸檔，可以直接用
+     Retry → 不通過，表格會寫明原因（例如「主體太小，填充率 4.5%，需 73% 以上」）</div>
+
+<div class="box green">
+<strong>美術完全不需要接觸任何程式、指令或安裝任何軟體。</strong>
+只需要：會用 Google 表格、會用瀏覽器、會拖放檔案。
+</div>
+
+<h2>網站上有什麼</h2>
+
+<p>我們把散落各處的工具整合到<strong>一個入口頁</strong>，任何人都從同一個網址開始。</p>
+
+<table>
+<tr><th style="width:26%">入口</th><th style="width:26%">給誰用</th><th>做什麼</th></tr>
+<tr>
+  <td><strong>美術檢查器</strong><br><span style="font-size:8.6pt;color:#66707f">網頁工具</span></td>
+  <td>美術人員</td>
+  <td>把生成的圖拖進去，<strong>立刻</strong>知道合不合格、該怎麼改。
+      圖片不會上傳到任何伺服器，全部在自己的瀏覽器裡處理。</td>
+</tr>
+<tr>
+  <td><strong>模組編輯器</strong><br><span style="font-size:8.6pt;color:#66707f">網頁工具</span></td>
+  <td>關卡設計</td>
+  <td>用積木拖拉的方式設計遊戲關卡與規則，不需要寫程式。</td>
+</tr>
+<tr>
+  <td><strong>示範影片</strong><br><span style="font-size:8.6pt;color:#66707f">10 秒</span></td>
+  <td>新進人員</td>
+  <td>看一遍就知道整個流程怎麼跑。</td>
+</tr>
+<tr>
+  <td><strong>Google 表格</strong></td>
+  <td>美術 / 主管</td>
+  <td>任務清單、品質標準、進度狀態，全部在這張表裡。</td>
+</tr>
+<tr>
+  <td><strong>Drive 資料夾</strong></td>
+  <td>美術</td>
+  <td>上傳原始圖、查看已通過的成品。</td>
+</tr>
+</table>
+
+<h2>背後的運作（不需要記，只是讓您知道有把關）</h2>
+
+<div class="flow">圖片進入資料夾
+      ↓
+系統自動比對「這張圖應該長什麼樣」（來自表格設定）
+      ↓
+自動去背 → 逐項量測 → 加上統一陰影
+      ↓
+┌──────────┴──────────┐
+全部達標                有任一項不達標
+   ↓                        ↓
+歸檔到「已通過」          移到「未通過」
+表格標記 Done            表格標記 Retry + 寫明原因</div>
+
+<p>品質檢查是<strong>純數學計算</strong>，不是 AI 猜測 —— 所以同一張圖永遠得到同一個結果，不會今天過、明天不過。</p>
+
+<div class="keep">
+<table>
+<tr><th style="width:34%">檢查項目</th><th style="width:26%">要求</th><th>不合格會發生什麼</th></tr>
+<tr><td>主體佔畫面比例</td><td>73% – 83%</td><td>退回，並註明實際百分比</td></tr>
+<tr><td>圖片長寬比</td><td>1:1（正方形）</td><td>退回，並註明實際比例</td></tr>
+<tr><td>主體是否置中</td><td>偏移小於 6%</td><td>退回，並註明偏移方向</td></tr>
+<tr><td>主體是否被切到</td><td>四邊都不可貼邊</td><td>退回，並註明是哪一邊</td></tr>
+</table>
+
+<div class="box amber" style="margin-bottom:0">
+<strong>為什麼是 73%–83%？</strong>
+一個剛好內切在正方形裡的正圓，佔比是 78.5%（π/4）。這是幾何上限，不是隨便訂的。
+低於 73% 表示主體太小、浪費畫面；高於 83% 表示主體貼邊、之後做動畫會被切到。
+</div>
+</div>
+
+<h2>怎麼給 AI 下指令（給負責生成的人）</h2>
+
+<p>這一段是給「負責用 AI 產圖的人」看的。核心原則只有一句：</p>
+
+<div class="box blue">
+<strong>不要自己想提示詞。表格裡已經寫好了，照抄。</strong>
+表格的「提示詞」欄位是由「風格規則」自動組合而成，已經包含尺寸、風格、背景、構圖要求。
+自己改寫會漏掉必要條件，導致退回。
+</div>
+
+<h3>標準動作（五步）</h3>
+
+<ol>
+  <li><strong>在表格篩選</strong> <code>狀態 = 待處理</code>，挑一列還沒做的。</li>
+  <li><strong>複製「提示詞」整格內容</strong>（不要只複製一部分、不要改標點）。</li>
+  <li><strong>下載「參考圖」</strong>，在 AI 工具裡上傳它 —— 參考圖決定畫風，比文字描述有效得多。</li>
+  <li><strong>貼上提示詞、生成</strong>。一次生成 2–4 張，挑最符合的。</li>
+  <li><strong>改名 + 上傳</strong>：檔名必須等於表格的「素材編號」，例如 <code>coin_gold_01.png</code>，放進 Drive 的上傳資料夾。</li>
+</ol>
+
+<h3>三個最常見的失敗原因（以及怎麼救）</h3>
+
+<table>
+<tr><th style="width:27%">表格說</th><th style="width:33%">真正的原因</th><th>下次生成時加這句</th></tr>
+<tr>
+  <td>填充率過低<br><span style="font-size:8.6pt;color:#66707f">例：4.5%，需 73%</span></td>
+  <td>主體畫太小，周圍留白太多</td>
+  <td><code>filling most of the frame</code><br><code>large centered subject</code></td>
+</tr>
+<tr>
+  <td>主體被切到</td>
+  <td>AI 把物件畫超出畫布邊界</td>
+  <td><code>centered and not cropped</code><br><code>whole object visible with margin</code></td>
+</tr>
+<tr>
+  <td>長寬比不對</td>
+  <td>AI 工具的輸出尺寸設錯</td>
+  <td>不是提示詞問題 —— 去檢查工具的輸出設定是不是正方形</td>
+</tr>
+</table>
+
+<h3>建議的工作習慣</h3>
+
+<ul class="tight">
+  <li><strong>先自查再上傳。</strong>用「美術檢查器」拖一下，2 秒就知道會不會過。省掉一輪往返。</li>
+  <li><strong>一次只改一件事。</strong>退回時只針對那一條原因調整，不要整段提示詞重寫。</li>
+  <li><strong>不要覆蓋已完成的檔案。</strong>同一張圖重新上傳會被視為新任務，可能被重複處理。</li>
+  <li><strong>檔名不要有空格。</strong>只能用英文字母、數字、底線、連字號。</li>
+</ul>
+
+<h2>目前的狀態與限制</h2>
+
+<table>
+<tr><th style="width:24%">項目</th><th style="width:18%">狀態</th><th>說明</th></tr>
+<tr><td>品質判定</td><td><span style="color:#26965a;font-weight:700">已驗證</span></td>
+    <td>通過與退回兩條路徑都實測過，判定數字可重現</td></tr>
+<tr><td>網頁檢查器</td><td><span style="color:#26965a;font-weight:700">已上線</span></td>
+    <td>手機、平板、電腦都能開，不需安裝</td></tr>
+<tr><td>自動歸檔</td><td><span style="color:#26965a;font-weight:700">已上線</span></td>
+    <td>需一台公司電腦保持開機執行處理服務</td></tr>
+<tr><td>處理速度</td><td><span style="color:#26965a;font-weight:700">約 0.3–0.5 秒</span></td>
+    <td>單張圖片</td></tr>
+</table>
+
+<div class="box red">
+<strong>需要知道的限制（誠實說明）</strong>
+<ul style="margin:5px 0 0;padding-left:18px;">
+  <li><strong>處理服務跑在一台特定電腦上。</strong>該電腦關機或休眠時，自動歸檔會暫停。
+      網頁檢查器不受影響，仍可正常使用。</li>
+  <li><strong>它只檢查「規格」，不檢查「好不好看」。</strong>
+      構圖呆板但尺寸正確的圖仍會通過。美術品味仍需人來看。</li>
+  <li><strong>不能取代美術。</strong>它省掉的是重複性勞動，不是創作。</li>
+</ul>
+</div>
+
+<h2>建議的下一步</h2>
+
+<ol class="tight">
+  <li><strong>試用一週。</strong>挑 5–10 個素材走完整流程，觀察退回率與美術的回饋。</li>
+  <li><strong>調整標準。</strong>如果退回率過高，改表格裡的填充率上下限即可，不需要改程式。</li>
+  <li><strong>決定是否長期化。</strong>若要正式長期使用，建議把處理服務移到一台常開的機器，
+      避免因個人電腦關機而中斷。</li>
+</ol>
+
+<div class="box blue">
+<strong>入口網址</strong>
+https://shadow-candle-studio.github.io/LiteProjects/
+</div>
+
+</body>
+</html>
