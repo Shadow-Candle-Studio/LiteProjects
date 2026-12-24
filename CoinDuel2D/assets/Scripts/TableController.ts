@@ -39,6 +39,40 @@ export class TableController extends Component {
     public static readonly GRID_COLS: number = 8;
     public static readonly GRID_ROWS: number = 5;
 
+    /** Generate 2–4 well-spaced random holes along the table edges (never touching corners). */
+    public static randomEdgeHoles(tableWidth: number, tableHeight: number, count = 2): GapInfo[] {
+        const safeX = Math.max(0, Math.round(tableWidth * 0.24));
+        const safeY = Math.max(0, Math.round(tableHeight * 0.20));
+        const pool: GapInfo[] = [
+            { side: 0, center: -safeX },
+            { side: 0, center: safeX },
+            { side: 2, center: -safeX },
+            { side: 2, center: safeX },
+            { side: 1, center: 0 },
+            { side: 3, center: 0 },
+            { side: 1, center: safeY },
+            { side: 3, center: -safeY },
+        ];
+        // Fisher-Yates shuffle
+        for (let i = pool.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = pool[i];
+            pool[i] = pool[j];
+            pool[j] = tmp;
+        }
+        const picked: GapInfo[] = [];
+        const usedSides = new Set<number>();
+        const target = Math.max(2, Math.min(4, count));
+        for (const g of pool) {
+            if (picked.length >= target) break;
+            // Spread across distinct edges first so holes look balanced
+            if (picked.length < 4 && usedSides.has(g.side)) continue;
+            usedSides.add(g.side);
+            picked.push(g);
+        }
+        return picked;
+    }
+
     /** Convert a table-local (x, y) position into a chess-style coordinate like "D3" (A–H, 1–5). */
     public static worldToCoord(
         x: number,

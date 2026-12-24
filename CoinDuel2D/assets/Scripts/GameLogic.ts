@@ -1000,6 +1000,10 @@ export class GameLogic extends Component {
         this._hideAimDots();
         this._updateAimTelemetry(fromX, fromY, dirX, dirY, len, pts);
         HitboxIndicator.instance?.showAimHitboxes(this, shooterCoin, pts);
+        const endPt = pts[pts.length - 1];
+        if (endPt) {
+            MemeChainLink.instance?.setAimPreview(shooterCoin, endPt.x, endPt.y, Math.atan2(dirY, dirX));
+        }
     }
 
     /** Crisp tactical geometry readout (grid coord + angle + power%) and predicted stop tick. */
@@ -1279,6 +1283,7 @@ export class GameLogic extends Component {
 
     /** 清除瞄准线 */
     public clearAimLine(): void {
+        MemeChainLink.instance?.clearAimPreview();
         this._aimDotIdx = 0;
         for (let i = 0; i < this._aimDots.length; i++) {
             const dot = this._aimDots[i];
@@ -2736,6 +2741,39 @@ export class GameLogic extends Component {
 
             const shotCoin = this._activeShotCoin;
             const hitCoin = this._lastHitCoin;
+            const tutChain = MemeChainLink.instance;
+            if (tutChain && hitCoin?.isValid && hitCoin.active && tutChain.hasChain(hitCoin, shotCoin)) {
+                this._activeShotCoin = null;
+                let chainBonus = 0;
+                tutChain.resolveFromAnchor(hitCoin, {
+                    onCoinEliminated: (_coin, stepIndex) => {
+                        chainBonus += 120 * stepIndex;
+                        this._run?.onCoinCleared();
+                    },
+                    onComplete: (eliminated) => {
+                        if (eliminated > 0) {
+                            this._lastHitCoin = null;
+                            if (chainBonus > 0) {
+                                this.score += chainBonus;
+                                this.onScoreUpdate?.(this.score, eliminated);
+                            }
+                        }
+                        let coinCount = 0;
+                        for (const child of this.coinGroup.children) {
+                            if (child.active && child.getComponent(CoinController)) coinCount++;
+                        }
+                        if (this.tutorialManager?.wasLastStep() || coinCount <= 1) {
+                            this.tutorialManager?.skipTutorial();
+                            this._handleGameWin();
+                            return;
+                        }
+                        // Chain Strike already cleared the struck coin; end scripted tutorial cleanly so hand never points at a destroyed coin.
+                        this.tutorialManager?.skipTutorial();
+                        this.waitingPlayerOperation();
+                    },
+                }, shotCoin);
+                return;
+            }
             if (shotCoin && hitCoin && this.hitEffectManager) {
                 this.hitEffectManager.playKnockOut(shotCoin, hitCoin, afterKnockOut);
             } else {
@@ -2783,53 +2821,59 @@ export class GameLogic extends Component {
                     this._activeShotCoin = null;
                     this._run?.onCoinCleared();
 
-                    const finishTurn = () => {
-                        let coinCount = 0;
-                        for (const child of this.coinGroup.children) {
-                            if (child.active && child.getComponent(CoinController)) coinCount++;
-                        }
-                        if (coinCount <= 1) {
-                            this._handleGameWin();
-                            return;
-                        }
+                    let coinCount = 0;
+                    for (const child of this.coinGroup.children) {
+                        if (child.active && child.getComponent(CoinController)) coinCount++;
+                    }
+                    if (coinCount <= 1) {
+                        this._handleGameWin();
+                        return;
+                    }
 
-                        if (this._lastHitCoin?.isValid && this._lastHitCoin.active) {
-                            this._lockedCoin = this._lastHitCoin;
-                            this._continueWithLockedCoin();
-                        } else {
-                            // 炸彈連鎖等沒有「被撞中的硬幣」：回到可自由選擇的等待狀態
-                            console.log('[Game] no hit coin after explosion; unlocking all coins');
-                            this.waitingPlayerOperation();
-                        }
-                    };
-
-                    // 消消乐连线消除：检查被击中的硬币沿朝向是否能串起同款/同色硬币同步连消！
-                    const chain = MemeChainLink.instance;
-                    if (chain && this._lastHitCoin?.isValid && this._lastHitCoin.active) {
-                        let chainBonus = 0;
-                        chain.resolveFromAnchor(this._lastHitCoin, {
-                            onCoinEliminated: (_coin, stepIndex) => {
-                                chainBonus += 120 * stepIndex;
-                                this._run?.onCoinCleared();
-                            },
-                            onComplete: (eliminated) => {
-                                if (eliminated > 0) {
-                                    this._lastHitCoin = null;
-                                    if (chainBonus > 0) {
-                                        this.score += chainBonus;
-                                        this.onScoreUpdate?.(this.score, eliminated);
-                                    }
-                                }
-                                finishTurn();
-                            },
-                        });
+                    if (this._lastHitCoin?.isValid && this._lastHitCoin.active) {
+                        this._lockedCoin = this._lastHitCoin;
+                        this._continueWithLockedCoin();
                     } else {
-                        finishTurn();
+                        // 炸彈連鎖等沒有「被撞中的硬幣」：回到可自由選擇的等待狀態
+                        console.log('[Game] no hit coin after explosion; unlocking all coins');
+                        this.waitingPlayerOperation();
                     }
                 };
 
                 const shotCoin = this._activeShotCoin;
                 const hitCoin = this._lastHitCoin;
+                const chain = MemeChainLink.instance;
+                if (chain && hitCoin?.isValid && hitCoin.active && chain.hasChain(hitCoin, shotCoin)) {
+                    // Instant Bubble-Storm shatter: striker + hit coin + all chained coins pop together at once!
+                    this._activeShotCoin = null;
+                    this._run?.onCoinCleared();
+                    let chainBonus = 0;
+                    chain.resolveFromAnchor(hitCoin, {
+                        onCoinEliminated: (_coin, stepIndex) => {
+                            chainBonus += 120 * stepIndex;
+                            this._run?.onCoinCleared();
+                        },
+                        onComplete: (eliminated) => {
+                            if (eliminated > 0) {
+                                this._lastHitCoin = null;
+                                if (chainBonus > 0) {
+                                    this.score += chainBonus;
+                                    this.onScoreUpdate?.(this.score, eliminated);
+                                }
+                            }
+                            let coinCount = 0;
+                            for (const child of this.coinGroup.children) {
+                                if (child.active && child.getComponent(CoinController)) coinCount++;
+                            }
+                            if (coinCount <= 1) {
+                                this._handleGameWin();
+                                return;
+                            }
+                            this.waitingPlayerOperation();
+                        },
+                    }, shotCoin);
+                    return;
+                }
                 if (shotCoin && hitCoin && this.hitEffectManager) {
                     this.hitEffectManager.playKnockOut(shotCoin, hitCoin, afterKnockOut);
                 } else {

@@ -47,6 +47,8 @@ export interface LadderTier {
     passes: number;
     /** Shot cap; when reached, the higher score wins (equal = draw). */
     maxShots: number;
+    /** Optional bouncing color-push obstacle (off by default on low ranks; enable per tier). */
+    dvd?: boolean;
 }
 
 export interface LadderRewards {
@@ -75,10 +77,10 @@ export const DEFAULT_LADDER_CONTENT: LadderContentData = {
     schemaVersion: LADDER_SCHEMA_VERSION,
     revision: 'builtin',
     tiers: [
-        { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40 },
-        { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40 },
-        { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45 },
-        { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50 },
+        { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40, dvd: false },
+        { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40, dvd: false },
+        { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45, dvd: false },
+        { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50, dvd: false },
     ],
     memePool: ['1', '2', '5', '8'],
     rewards: { pullEveryNWins: 1, milestones: [3, 5, 10, 20] },
@@ -119,6 +121,17 @@ function str(v: unknown, fallback: string, max: number): string {
     return s ? s.slice(0, max) : fallback;
 }
 
+function bool(v: unknown, fallback: boolean): boolean {
+    if (typeof v === 'boolean') return v;
+    if (typeof v === 'number') return v !== 0;
+    if (typeof v === 'string') {
+        const s = v.trim().toLowerCase();
+        if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+        if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
+    }
+    return fallback;
+}
+
 function tierOf(raw: unknown, base: LadderTier): LadderTier {
     const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
     // v1 compatibility: coinsPerColor (per side, incl. shooter) -> total coins.
@@ -141,6 +154,7 @@ function tierOf(raw: unknown, base: LadderTier): LadderTier {
         mud: num(r.mud, base.mud, LIMITS.mud, true),
         passes: num(r.passes, base.passes, LIMITS.passes, true),
         maxShots: num(r.maxShots, base.maxShots, LIMITS.maxShots, true),
+        dvd: bool(r.dvd, Boolean(base.dvd)),
     };
 }
 

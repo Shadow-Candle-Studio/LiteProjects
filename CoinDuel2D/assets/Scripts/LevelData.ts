@@ -65,6 +65,8 @@ export interface LevelData {
     wall: { thickness: number };
     /** 桌面／圍牆熱換皮 */
     table?: TableConfig;
+    /** 是否启用弹跳变色推币障碍（默认关闭，仅特定趣味关卡开启） */
+    dvd?: boolean;
     /** 所有条目（硬币/障碍物/陷阱），按 type 字段区分 */
     coins: LevelItemData[];
 }

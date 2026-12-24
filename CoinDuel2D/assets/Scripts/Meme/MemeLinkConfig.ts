@@ -2,18 +2,23 @@ import { Color } from 'cc';
 import { MemeCollectionManager } from './MemeCollectionManager';
 
 /**
- * Chain-link ("消消乐") geometry profile for a meme coin.
- *
- * Every meme coin can feel radically different with just 4 numbers:
- *  - `linkRange`: max distance (px) along its facing ray to link the next matching coin.
- *  - `linkConeDeg`: half-angle tolerance (degrees) around each facing ray.
- *  - `linkDirs`: number of evenly-spaced rays (1 = forward arrow, 2 = straight line ↔, 4 = cross +).
- *  - `maxChain`: max number of linked coins that can cascade in one shot (up to 20 for Mythic fever!).
+ * Search-shape types for per-meme Chain Strike ("消消乐") detection.
+ * No coin rotation required — each meme coin defines its own clear geometric search zone:
+ *  - `circle`:  radial area around the struck coin (`radius`)
+ *  - `rect`:    horizontal band/row (`halfW × halfH`)
+ *  - `cross`:   row + column cross (`halfW × halfH` plus `halfH × halfW`)
+ *  - `diamond`: large diamond area (`|dx| + |dy| <= radius`)
  */
+export type LinkSearchShape = 'circle' | 'rect' | 'cross' | 'diamond';
+
 export interface MemeLinkProfile {
-    linkRange: number;
-    linkConeDeg: number;
-    linkDirs: 1 | 2 | 4;
+    shape: LinkSearchShape;
+    /** Used by `circle` and `diamond` shapes (px). */
+    radius: number;
+    /** Used by `rect` and `cross` shapes (px). */
+    halfW: number;
+    halfH: number;
+    /** Max total linked coins that can shatter together in one chain. */
     maxChain: number;
     accent: Color;
     tierTag: string;
@@ -23,7 +28,6 @@ export interface LinkableCoin {
     id: number;
     x: number;
     y: number;
-    facingRad: number;
     matchKey: string;
     profile: MemeLinkProfile;
 }
@@ -39,53 +43,57 @@ export interface ChainStep {
 }
 
 const COMMON_PROFILE: MemeLinkProfile = {
-    linkRange: 230,
-    linkConeDeg: 28,
-    linkDirs: 1,
-    maxChain: 4,
+    shape: 'circle',
+    radius: 190,
+    halfW: 190,
+    halfH: 190,
+    maxChain: 6,
     accent: new Color(84, 152, 224, 240),
-    tierTag: 'LINK',
+    tierTag: 'CIRCLE',
 };
 
 const RARE_PROFILE: MemeLinkProfile = {
-    linkRange: 310,
-    linkConeDeg: 34,
-    linkDirs: 2,
-    maxChain: 8,
+    shape: 'rect',
+    radius: 260,
+    halfW: 270,
+    halfH: 72,
+    maxChain: 10,
     accent: new Color(110, 196, 86, 245),
-    tierTag: 'LINE LINK',
+    tierTag: 'ROW RECT',
 };
 
 const EPIC_PROFILE: MemeLinkProfile = {
-    linkRange: 390,
-    linkConeDeg: 38,
-    linkDirs: 2,
-    maxChain: 14,
+    shape: 'cross',
+    radius: 320,
+    halfW: 320,
+    halfH: 66,
+    maxChain: 16,
     accent: new Color(214, 118, 242, 245),
-    tierTag: 'HYPER LINK',
+    tierTag: 'CROSS',
 };
 
 const MYTHIC_PROFILE: MemeLinkProfile = {
-    linkRange: 490,
-    linkConeDeg: 44,
-    linkDirs: 4,
+    shape: 'diamond',
+    radius: 420,
+    halfW: 420,
+    halfH: 420,
     maxChain: 20,
     accent: new Color(246, 184, 48, 255),
-    tierTag: 'MEGA LINK',
+    tierTag: 'MEGA DIAMOND',
 };
 
-/** Optional per-memeId overrides so signature viral memes get standout reach. */
+/** Optional per-memeId overrides so each meme coin has a distinct search shape & size. */
 const MEME_OVERRIDES: Record<string, Partial<MemeLinkProfile>> = {
-    meme_doge: { linkRange: 250, linkDirs: 1, maxChain: 5 },
-    meme_pepe: { linkRange: 270, linkDirs: 2, maxChain: 6 },
-    meme_cat_huh: { linkRange: 320, linkDirs: 2, maxChain: 8 },
-    meme_crying_cat: { linkRange: 330, linkDirs: 2, maxChain: 9 },
-    meme_chad: { linkRange: 420, linkDirs: 4, maxChain: 15, tierTag: 'CHAD LINK' },
-    meme_gigachad: { linkRange: 500, linkDirs: 4, maxChain: 20, tierTag: 'GIGA 20×' },
-    meme_stonks: { linkRange: 480, linkDirs: 4, maxChain: 20, tierTag: 'STONKS 20×' },
+    meme_doge: { shape: 'circle', radius: 205, maxChain: 6, tierTag: 'CIRCLE' },
+    meme_pepe: { shape: 'rect', halfW: 280, halfH: 74, maxChain: 8, tierTag: 'ROW RECT' },
+    meme_cat_huh: { shape: 'circle', radius: 235, maxChain: 10, tierTag: 'BIG CIRCLE' },
+    meme_crying_cat: { shape: 'rect', halfW: 310, halfH: 78, maxChain: 10, tierTag: 'WIDE RECT' },
+    meme_chad: { shape: 'cross', halfW: 340, halfH: 70, maxChain: 16, tierTag: 'CHAD CROSS' },
+    meme_gigachad: { shape: 'diamond', radius: 460, maxChain: 20, tierTag: 'GIGA 20×' },
+    meme_stonks: { shape: 'cross', halfW: 480, halfH: 80, maxChain: 20, tierTag: 'STONKS 20×' },
 };
 
-/** Resolve the chain-link profile for a given memeId (or fallback by color index). */
+/** Resolve the chain-link search shape profile for a memeId (or color fallback). */
 export function getMemeLinkProfile(memeId?: string | null, colorIdx?: number): MemeLinkProfile {
     let base: MemeLinkProfile = COMMON_PROFILE;
     if (memeId) {
@@ -97,62 +105,44 @@ export function getMemeLinkProfile(memeId?: string | null, colorIdx?: number): M
             else base = COMMON_PROFILE;
         }
         const ov = MEME_OVERRIDES[memeId];
-        if (ov) {
-            return { ...base, ...ov };
-        }
+        if (ov) return { ...base, ...ov };
         return base;
     }
-    // Campaign / untyped fallback: Gold coins (idx 3) get boosted 2-way reach; others get 1-way
-    if (colorIdx === 3) return RARE_PROFILE;
-    return COMMON_PROFILE;
-}
-
-/** Normalize angle delta to [-PI, PI]. */
-function angleDiff(a: number, b: number): number {
-    let d = (a - b) % (Math.PI * 2);
-    if (d > Math.PI) d -= Math.PI * 2;
-    if (d < -Math.PI) d += Math.PI * 2;
-    return d;
+    // Untyped / color-keyed coins still get distinct shapes by color!
+    if (colorIdx === 1) return RARE_PROFILE;   // Blue = horizontal rect
+    if (colorIdx === 2) return EPIC_PROFILE;   // Green = cross
+    if (colorIdx === 3) return MYTHIC_PROFILE; // Gold = diamond
+    return COMMON_PROFILE;                     // Red = circle
 }
 
 /**
- * Returns true if `target` lies within `source`'s facing cone(s) and `linkRange`.
- * When `incomingRayRad` is provided (for relay hops 2+), also allows straight-line
- * continuation along the incoming chain vector within the same cone tolerance.
+ * Pure geometric search-shape test: returns true if `target` lies inside `source`'s
+ * search shape (`circle`, `rect`, `cross`, or `diamond`) and shares the same `matchKey`.
  */
-export function isCoinInLinkCone(
-    source: LinkableCoin,
-    target: LinkableCoin,
-    incomingRayRad: number | null = null,
-): boolean {
+export function isCoinInLinkShape(source: LinkableCoin, target: LinkableCoin): boolean {
     if (source.id === target.id) return false;
     if (!source.matchKey || source.matchKey !== target.matchKey) return false;
-    const dx = target.x - source.x;
-    const dy = target.y - source.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 1 || dist > source.profile.linkRange) return false;
+    const dx = Math.abs(target.x - source.x);
+    const dy = Math.abs(target.y - source.y);
+    const p = source.profile;
 
-    const toTarget = Math.atan2(dy, dx);
-    const maxRad = (source.profile.linkConeDeg * Math.PI) / 180;
-    const step = (Math.PI * 2) / source.profile.linkDirs;
-
-    for (let k = 0; k < source.profile.linkDirs; k++) {
-        const ray = source.facingRad + k * step;
-        if (Math.abs(angleDiff(toTarget, ray)) <= maxRad) {
-            return true;
-        }
+    switch (p.shape) {
+        case 'circle':
+            return dx * dx + dy * dy <= p.radius * p.radius;
+        case 'rect':
+            return dx <= p.halfW && dy <= p.halfH;
+        case 'cross':
+            return (dx <= p.halfW && dy <= p.halfH) || (dx <= p.halfH && dy <= p.halfW);
+        case 'diamond':
+            return dx + dy <= p.radius;
+        default:
+            return dx * dx + dy * dy <= p.radius * p.radius;
     }
-    // Straight-line continuation: if A → B already lined up, B → C in the same straight line links too!
-    if (incomingRayRad !== null && Math.abs(angleDiff(toTarget, incomingRayRad)) <= maxRad) {
-        return true;
-    }
-    return false;
 }
 
 /**
- * Find the cascading chain-link sequence starting from `anchorId`.
- * Visits matching coins in nearest-first order up to `anchor.profile.maxChain`,
- * returning ordered link edges `from → to` for sequential pop animation.
+ * Post-hit chain search starting from `anchorId` (the struck coin, after the fired coin is eaten).
+ * Collects ALL reachable matching coins across every valid search-shape connection ("取所有可被消消乐的可能行 一起消灭").
  */
 export function findLinkChain(coins: ReadonlyArray<LinkableCoin>, anchorId: number): ChainStep[] {
     const byId = new Map<number, LinkableCoin>();
@@ -162,21 +152,17 @@ export function findLinkChain(coins: ReadonlyArray<LinkableCoin>, anchorId: numb
 
     const maxChain = Math.max(1, anchor.profile.maxChain);
     const visited = new Set<number>([anchorId]);
-    const queue: { coin: LinkableCoin; incomingRay: number | null }[] = [
-        { coin: anchor, incomingRay: null },
-    ];
+    const queue: LinkableCoin[] = [anchor];
     const steps: ChainStep[] = [];
 
     while (queue.length > 0 && steps.length < maxChain) {
         const current = queue.shift()!;
-        // Collect all unvisited matching coins inside current's facing cone, nearest first
-        const matches: { coin: LinkableCoin; dist: number; ray: number }[] = [];
+        const matches: { coin: LinkableCoin; dist: number }[] = [];
         for (const cand of coins) {
             if (visited.has(cand.id)) continue;
-            if (!isCoinInLinkCone(current.coin, cand, current.incomingRay)) continue;
-            const dx = cand.x - current.coin.x;
-            const dy = cand.y - current.coin.y;
-            matches.push({ coin: cand, dist: Math.hypot(dx, dy), ray: Math.atan2(dy, dx) });
+            // Symmetric check: either `current`'s shape reaches `cand` or `cand`'s shape reaches `current`
+            if (!isCoinInLinkShape(current, cand) && !isCoinInLinkShape(cand, current)) continue;
+            matches.push({ coin: cand, dist: Math.hypot(cand.x - current.x, cand.y - current.y) });
         }
         matches.sort((a, b) => a.dist - b.dist);
 
@@ -185,15 +171,15 @@ export function findLinkChain(coins: ReadonlyArray<LinkableCoin>, anchorId: numb
             if (visited.has(m.coin.id)) continue;
             visited.add(m.coin.id);
             steps.push({
-                fromId: current.coin.id,
+                fromId: current.id,
                 toId: m.coin.id,
-                fromX: current.coin.x,
-                fromY: current.coin.y,
+                fromX: current.x,
+                fromY: current.y,
                 toX: m.coin.x,
                 toY: m.coin.y,
                 stepIndex: steps.length + 1,
             });
-            queue.push({ coin: m.coin, incomingRay: m.ray });
+            queue.push(m.coin);
         }
     }
 

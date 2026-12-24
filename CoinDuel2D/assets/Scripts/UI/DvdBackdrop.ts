@@ -26,7 +26,7 @@ const DVD_COLORS = [
 export class DvdBackdrop extends Component {
     private static _instance: DvdBackdrop | null = null;
     private static _pendingGl: GameLogic | null = null;
-    private static _active: boolean = true;
+    private static _active: boolean = false;
 
     private _innerW: number = 1152;
     private _innerH: number = 592;
@@ -114,8 +114,8 @@ export class DvdBackdrop extends Component {
         const dvd = dvdNode.addComponent(Label);
         dvd.useSystemFont = true;
         dvd.fontFamily = 'Arial Black, Arial';
-        dvd.fontSize = 40;
-        dvd.lineHeight = 42;
+        dvd.fontSize = 30;
+        dvd.lineHeight = 36;
         dvd.isBold = true;
         dvd.isItalic = true;
         dvd.enableOutline = true;
@@ -123,7 +123,7 @@ export class DvdBackdrop extends Component {
         dvd.outlineWidth = 3;
         dvd.horizontalAlign = Label.HorizontalAlign.CENTER;
         dvd.verticalAlign = Label.VerticalAlign.CENTER;
-        dvd.string = 'DVD';
+        dvd.string = 'BOUNCE';
         this._dvdLbl = dvd;
 
         const vidNode = new Node('VideoText');
@@ -139,7 +139,7 @@ export class DvdBackdrop extends Component {
         vid.isBold = true;
         vid.horizontalAlign = Label.HorizontalAlign.CENTER;
         vid.verticalAlign = Label.VerticalAlign.CENTER;
-        vid.string = 'V I D E O';
+        vid.string = 'M E M E';
         this._videoLbl = vid;
 
         // Crisp "PUSH!" cue above the DVD logo whenever its color matches your active coin

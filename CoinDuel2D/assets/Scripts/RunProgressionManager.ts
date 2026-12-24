@@ -1,5 +1,6 @@
-import { _decorator, Color, Component, Graphics, Node, UIOpacity, UITransform } from 'cc';
+import { _decorator, Color, Component, Graphics, Label, Node, UITransform } from 'cc';
 import { CoinController } from './CoinController';
+import { SketchDraw, SKETCH_GREEN, SKETCH_INK } from './UI/SketchDraw';
 
 const { ccclass } = _decorator;
 
@@ -15,6 +16,8 @@ export class RunProgressionManager extends Component {
     public lastBuff: RunBuffKind | null = null;
 
     private _aura: Node | null = null;
+    private _auraEnabled = false;
+    private _bobTime = 0;
 
     public beginRun(_baseAim: number): void {
         this.cleared = 0;
@@ -59,18 +62,37 @@ export class RunProgressionManager extends Component {
             this.hideAura();
             return;
         }
+        this._auraEnabled = true;
         const aura = this._ensureAura(parent);
         aura.active = true;
-        aura.setPosition(shooter.position.x, shooter.position.y - 2, 0);
-        aura.setSiblingIndex(0);
+        this._positionAura(shooter);
     }
 
     public followShooter(shooter: Node | null): void {
-        if (!this._aura?.isValid || !this._aura.active || !shooter?.isValid) return;
-        this._aura.setPosition(shooter.position.x, shooter.position.y - 2, 0);
+        if (!this._auraEnabled || !this._aura?.isValid || !shooter?.isValid) return;
+        const ctrl = shooter.getComponent(CoinController);
+        if (ctrl?.isDragging) {
+            this._aura.active = false;
+            return;
+        }
+        this._aura.active = true;
+        this._bobTime += 1 / 60;
+        this._positionAura(shooter);
+    }
+
+    private _positionAura(shooter: Node): void {
+        if (!this._aura?.isValid) return;
+        const ut = shooter.getComponent(UITransform);
+        const r = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : 24;
+        const bob = Math.sin(this._bobTime * 7) * 5;
+        this._aura.setPosition(shooter.position.x, shooter.position.y + r + 26 + bob, 0);
+        if (this._aura.parent) {
+            this._aura.setSiblingIndex(this._aura.parent.children.length - 1);
+        }
     }
 
     public hideAura(): void {
+        this._auraEnabled = false;
         if (this._aura?.isValid) this._aura.active = false;
     }
 
@@ -84,23 +106,48 @@ export class RunProgressionManager extends Component {
         return null;
     }
 
+    /** Bobbing hand-drawn green crayon "YOU" indicator matching Ladder Mode. */
     private _ensureAura(parent: Node): Node {
         if (this._aura?.isValid) return this._aura;
         const node = new Node('RunAura');
         node.layer = parent.layer;
         parent.addChild(node);
-        node.setSiblingIndex(0);
-        const ui = node.addComponent(UITransform);
-        ui.setContentSize(96, 40);
-        const gfx = node.addComponent(Graphics);
-        gfx.fillColor = new Color(80, 255, 160, 110);
-        gfx.ellipse(0, 0, 42, 16);
-        gfx.fill();
-        gfx.strokeColor = new Color(180, 255, 210, 200);
-        gfx.lineWidth = 3;
-        gfx.ellipse(0, 0, 42, 16);
-        gfx.stroke();
-        node.addComponent(UIOpacity).opacity = 200;
+        const w = 78;
+        const h = 26;
+        node.addComponent(UITransform).setContentSize(88, 34);
+        node.angle = 2.5;
+
+        const g = node.addComponent(Graphics);
+        SketchDraw.box(g, -w / 2, -h / 2 + 2, w, h, SKETCH_GREEN, 71, {
+            paperBase: false,
+            scribbleDensity: 6,
+            inkWidth: 2.0,
+            wobble: 1.8,
+        });
+        // Hand-drawn downward pointer triangle
+        g.fillColor = SKETCH_GREEN;
+        g.moveTo(-6, -h / 2 + 2);
+        g.lineTo(6, -h / 2 + 2);
+        g.lineTo(0, -h / 2 - 8);
+        g.close();
+        g.fill();
+        g.strokeColor = SKETCH_INK;
+        g.lineWidth = 2;
+        g.stroke();
+
+        const txtNode = new Node('Label');
+        txtNode.layer = node.layer;
+        node.addChild(txtNode);
+        txtNode.setPosition(0, 2, 0);
+        txtNode.addComponent(UITransform).setContentSize(76, 24);
+        const lbl = txtNode.addComponent(Label);
+        lbl.fontSize = 15;
+        lbl.lineHeight = 22;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        SketchDraw.styleLabel(lbl, false);
+        lbl.string = 'YOU';
+
         this._aura = node;
         return node;
     }

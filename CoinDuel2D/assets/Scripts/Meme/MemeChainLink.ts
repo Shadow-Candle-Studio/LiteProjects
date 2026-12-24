@@ -1,22 +1,20 @@
 import {
-    _decorator, Color, Component, Graphics, Label, Node, RigidBody2D, Tween, tween, UIOpacity, UITransform, Vec2, Vec3,
+    _decorator, Color, Component, Graphics, Label, Node, Tween, UITransform, Vec2,
 } from 'cc';
 import type { GameLogic } from '../GameLogic';
 import { CoinController } from '../CoinController';
 import { BombCoinMarker } from '../BombCoinMarker';
 import { FakeCoinDecoy } from '../FakeCoinDecoy';
 import { SoundManager } from '../SoundManager';
-import { UITweens } from '../UI/UITweens';
 import { Haptics } from '../UI/Haptics';
-import { SketchDraw, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
+import { SketchDraw, SKETCH_INK, SKETCH_YELLOW } from '../UI/SketchDraw';
 import {
-    ChainStep, findLinkChain, getMemeLinkProfile, isCoinInLinkCone, LinkableCoin, MemeLinkProfile,
+    ChainStep, findLinkChain, getMemeLinkProfile, isCoinInLinkShape, LinkableCoin, MemeLinkProfile,
 } from './MemeLinkConfig';
 
 const { ccclass } = _decorator;
 
 interface CoinLinkMeta {
-    facingRad: number;
     memeId: string | null;
     colorIdx: number;
     profile: MemeLinkProfile;
@@ -29,22 +27,21 @@ type CoinWithLink = Node & {
 };
 
 export interface ChainResolveCallbacks {
-    /** Called for each chained coin popped (stepIndex starts at 1 for the 1st linked coin). */
+    /** Called for each coin eliminated in the chain (including the struck anchor coin). */
     onCoinEliminated?: (coin: Node, stepIndex: number, totalSteps: number) => void;
-    /** Called once all chained coins have popped (or immediately if no chain formed). */
+    /** Called once all matched coins have shattered together (or immediately if no match formed). */
     onComplete: (eliminatedCount: number) => void;
 }
 
 /**
- * Hand-drawn "消消乐" Meme Chain-Link visual & cascade controller.
+ * Post-hit Shape-Based "消消乐" Chain Strike controller.
  *
- * - Draws a kid-crayon facing arrow (`▸` / `◂▸` / `+`) on every live coin so players
- *   can read each coin's direction & reach at a glance.
- * - Updates a coin's facing angle smoothly to its travel direction when shot/bumped,
- *   letting skilled players steer arrows to line up massive 3×–20× chains!
- * - Previews pulsing dashed crayon links whenever matching coins are aligned.
- * - After a clean 1-coin hit settles, fires a cascading chain-elimination sequence
- *   with rising-pitch chimes, hand-drawn lightning links, burst VFX, and `CHAIN ×N!` callouts.
+ * Rule (no rotation required!):
+ *  1. Player fires coin A into coin B (1-coin hit).
+ *  2. Coin A is eaten first.
+ *  3. Post-hit check around coin B using B's search shape (`circle` / `rect` / `cross` / `diamond`):
+ *     collects ALL reachable matching coins and shatters them TOGETHER on the exact same frame
+ *     into a crisp Bubble-Storm droplet burst!
  */
 @ccclass('MemeChainLink')
 export class MemeChainLink extends Component {
@@ -54,12 +51,15 @@ export class MemeChainLink extends Component {
     private _gl: GameLogic | null = null;
     private _overlayGfx: Graphics | null = null;
     private _beamGfx: Graphics | null = null;
+    private _readyBadge: Node | null = null;
+    private _readyLabel: Label | null = null;
     private _pulseTime = 0;
     private _activeBeams: { x0: number; y0: number; x1: number; y1: number; color: Color; ttl: number; maxTtl: number }[] = [];
-    private _starbursts: { x: number; y: number; r: number; color: Color; seed: number; ttl: number; maxTtl: number }[] = [];
-    private _confetti: { x: number; y: number; vx: number; vy: number; ang: number; vAng: number; len: number; color: Color; ttl: number; maxTtl: number }[] = [];
+    private _rings: { x: number; y: number; r0: number; r1: number; color: Color; ttl: number; maxTtl: number }[] = [];
+    private _droplets: { x: number; y: number; vx: number; vy: number; r: number; color: Color; ttl: number; maxTtl: number }[] = [];
     private _cascadeToken = 0;
     private _isCascading = false;
+    private _aimPreview: { shooter: Node; x: number; y: number } | null = null;
 
     public static get instance(): MemeChainLink | null {
         return MemeChainLink._instance?.isValid ? MemeChainLink._instance : null;
@@ -69,12 +69,26 @@ export class MemeChainLink extends Component {
         return this._isCascading;
     }
 
-    /** Toggle arrow & link preview visibility (e.g. hidden during Ladder tutorial demos). */
+    /** Live aim-time preview: highlight the search shape & predicted shatter around the aimed target coin. */
+    public setAimPreview(shooter: Node | null | undefined, x: number, y: number, _rad?: number): void {
+        if (!shooter?.isValid) {
+            this._aimPreview = null;
+            return;
+        }
+        this._aimPreview = { shooter, x, y };
+    }
+
+    public clearAimPreview(): void {
+        this._aimPreview = null;
+    }
+
+    /** Toggle preview visibility (hidden during Ladder tutorial demos). */
     public static setVisible(visible: boolean): void {
         MemeChainLink._visible = visible;
         const inst = MemeChainLink._instance;
         if (inst?.isValid && !visible) {
             inst._overlayGfx?.clear();
+            if (inst._readyBadge?.isValid) inst._readyBadge.active = false;
         }
     }
 
@@ -95,8 +109,8 @@ export class MemeChainLink extends Component {
         return comp;
     }
 
-    /** Tag a coin with its memeId and/or colorIdx so chain-link matching & reach know its identity. */
-    public static tagCoin(coin: Node | null | undefined, memeId?: string | null, colorIdx?: number, facingRad?: number): void {
+    /** Tag a coin with its memeId and/or colorIdx so its search shape (`circle`/`rect`/`cross`/`diamond`) is set. */
+    public static tagCoin(coin: Node | null | undefined, memeId?: string | null, colorIdx?: number): void {
         if (!coin?.isValid) return;
         const c = coin as CoinWithLink;
         if (memeId !== undefined) c.__memeId = memeId || undefined;
@@ -104,30 +118,21 @@ export class MemeChainLink extends Component {
         const resolvedColor = typeof colorIdx === 'number'
             ? colorIdx
             : (typeof c.__dvdColorIndex === 'number' ? c.__dvdColorIndex : 0);
-        const prevFacing = c.__memeLink?.facingRad;
-        const initFacing = typeof facingRad === 'number'
-            ? facingRad
-            : (typeof prevFacing === 'number' ? prevFacing : Math.atan2(-coin.position.y, -coin.position.x));
         c.__memeLink = {
-            facingRad: initFacing,
             memeId: resolvedMeme,
             colorIdx: resolvedColor,
             profile: getMemeLinkProfile(resolvedMeme, resolvedColor),
         };
     }
 
-    /** Update a coin's facing angle explicitly (e.g. along its launch direction). */
-    public static setFacing(coin: Node | null | undefined, vx: number, vy: number): void {
-        if (!coin?.isValid) return;
-        if (Math.hypot(vx, vy) < 15) return;
-        const c = coin as CoinWithLink;
-        if (!c.__memeLink) MemeChainLink.tagCoin(coin);
-        if (c.__memeLink) c.__memeLink.facingRad = Math.atan2(vy, vx);
+    /** No-op kept for backwards compatibility (shapes no longer depend on coin rotation). */
+    public static setFacing(_coin: Node | null | undefined, _vx: number, _vy: number): void {
+        /* Shape-based chain detection does not depend on coin rotation. */
     }
 
     protected onLoad(): void {
         MemeChainLink._instance = this;
-        const arrowNode = new Node('ChainArrows');
+        const arrowNode = new Node('ChainShapes');
         arrowNode.layer = this.node.layer;
         this.node.addChild(arrowNode);
         this._overlayGfx = arrowNode.addComponent(Graphics);
@@ -136,6 +141,33 @@ export class MemeChainLink extends Component {
         beamNode.layer = this.node.layer;
         this.node.addChild(beamNode);
         this._beamGfx = beamNode.addComponent(Graphics);
+
+        // Clean reusable "CHAIN ×N!" / "FULL CLEAR!!" badge shown on the active ready cluster
+        const badge = new Node('ChainReadyBadge');
+        badge.layer = this.node.layer;
+        this.node.addChild(badge);
+        badge.addComponent(UITransform).setContentSize(132, 30);
+        badge.angle = -2.8;
+        const bg = badge.addComponent(Graphics);
+        SketchDraw.box(bg, -66, -15, 132, 30, SKETCH_YELLOW, 808, {
+            paperBase: false,
+            scribbleDensity: 8,
+            inkWidth: 2.2,
+            wobble: 1.8,
+        });
+        const txtNode = new Node('Txt');
+        txtNode.layer = badge.layer;
+        badge.addChild(txtNode);
+        txtNode.addComponent(UITransform).setContentSize(124, 28);
+        const lbl = txtNode.addComponent(Label);
+        lbl.fontSize = 15;
+        lbl.lineHeight = 28;
+        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
+        lbl.verticalAlign = Label.VerticalAlign.CENTER;
+        SketchDraw.styleLabel(lbl, true);
+        badge.active = false;
+        this._readyBadge = badge;
+        this._readyLabel = lbl;
     }
 
     protected onDestroy(): void {
@@ -143,35 +175,52 @@ export class MemeChainLink extends Component {
         this._cascadeToken++;
         this._isCascading = false;
         this._activeBeams.length = 0;
-        this._starbursts.length = 0;
-        this._confetti.length = 0;
+        this._rings.length = 0;
+        this._droplets.length = 0;
+        this._aimPreview = null;
         this._gl = null;
     }
 
-    /** Cancel any in-flight cascade (e.g. on level reset / retry). */
     public cancelCascade(): void {
         this._cascadeToken++;
         this._isCascading = false;
         this.unscheduleAllCallbacks();
         this._activeBeams.length = 0;
-        this._starbursts.length = 0;
-        this._confetti.length = 0;
+        this._rings.length = 0;
+        this._droplets.length = 0;
         this._beamGfx?.clear();
     }
 
     /**
-     * Resolve chain-link elimination starting from `anchor` (the coin just hit).
-     * Swells all linked matching coins together in a short lock-on beat, then pops
-     * and removes EVERY chained coin at the exact same instant!
+     * Post-hit check: excluding the already-eaten `eatenShotCoin`, does `anchor` (the struck coin)
+     * have any matching coins inside its search shape (`circle` / `rect` / `cross` / `diamond`)?
      */
-    public resolveFromAnchor(anchor: Node | null | undefined, cb: ChainResolveCallbacks): void {
+    public hasChain(anchor: Node | null | undefined, eatenShotCoin?: Node | null): boolean {
+        if (!this._gl?.isValid || !anchor?.isValid || !anchor.active) return false;
+        const { list, anchorId } = this._collectLinkables(anchor, eatenShotCoin);
+        if (anchorId < 0 || list.length < 2) return false;
+        return findLinkChain(list, anchorId).length > 0;
+    }
+
+    /**
+     * Post-hit shape-based shatter:
+     *  1. First eats `eatenShotCoin` (the fired coin).
+     *  2. Checks `anchor` (the struck coin) using its search shape to gather ALL reachable matching coins.
+     *  3. Shatters `anchor` + every matched coin TOGETHER on the exact same frame!
+     */
+    public resolveFromAnchor(
+        anchor: Node | null | undefined,
+        cb: ChainResolveCallbacks,
+        eatenShotCoin?: Node | null,
+    ): void {
         const gl = this._gl;
         if (!gl?.isValid || !gl.coinGroup?.isValid || !anchor?.isValid || !anchor.active) {
             cb.onComplete(0);
             return;
         }
 
-        const { list, nodeById, anchorId } = this._collectLinkables(anchor);
+        // Exclude the eaten shot coin from the post-hit shape search
+        const { list, nodeById, anchorId } = this._collectLinkables(anchor, eatenShotCoin);
         if (anchorId < 0 || list.length < 2) {
             cb.onComplete(0);
             return;
@@ -183,130 +232,130 @@ export class MemeChainLink extends Component {
             return;
         }
 
-        const token = ++this._cascadeToken;
-        this._isCascading = true;
+        this._cascadeToken++;
         const anchorMeta = (anchor as CoinWithLink).__memeLink;
-        const beamColor = anchorMeta?.profile.accent ?? SKETCH_YELLOW;
+        const primaryCol = this._paletteColorFor(anchorMeta);
 
-        // Collect EVERY coin in the chain (the struck anchor + all linked coins) so all of them vanish together!
-        const allTargets: Node[] = [anchor];
+        // 1. Eat the fired shot coin first if still alive
+        if (eatenShotCoin?.isValid && eatenShotCoin.active && eatenShotCoin !== anchor) {
+            this._spawnShatterBurst(eatenShotCoin.position.x, eatenShotCoin.position.y, primaryCol, 16);
+            Tween.stopAllByTarget(eatenShotCoin);
+            eatenShotCoin.active = false;
+            eatenShotCoin.removeFromParent();
+            eatenShotCoin.destroy();
+        }
+
+        // 2. Gather `anchor` + EVERY matching coin reachable via search shapes
+        const chainCoins: Node[] = [anchor];
         const seen = new Set<Node>([anchor]);
         for (const st of steps) {
             const n = nodeById.get(st.toId);
             if (n?.isValid && n.active && !seen.has(n)) {
                 seen.add(n);
-                allTargets.push(n);
+                chainCoins.push(n);
             }
         }
-        const total = allTargets.length;
+        const total = chainCoins.length;
 
-        // 1. Synchronized lock-on anticipation beat (0.13s):
-        //    Light up the entire chain path and swell ALL coins (anchor + linked) together!
+        // Crisp connecting flash lines (fade cleanly in 0.34s)
         for (const st of steps) {
             this._activeBeams.push({
                 x0: st.fromX, y0: st.fromY, x1: st.toX, y1: st.toY,
-                color: total >= 4 ? SKETCH_RED : beamColor,
-                ttl: 0.48,
-                maxTtl: 0.48,
+                color: primaryCol,
+                ttl: 0.34,
+                maxTtl: 0.34,
             });
         }
-        for (const coin of allTargets) {
-            if (!coin?.isValid || !coin.active) continue;
-            const ctrl = coin.getComponent(CoinController);
-            if (ctrl) ctrl.isKnockingOut = true;
-            const rb = coin.getComponent(RigidBody2D);
-            if (rb) rb.linearVelocity = new Vec2(0, 0);
-            Tween.stopAllByTarget(coin);
-            const s0 = coin.scale.x || 1;
-            tween(coin)
-                .to(0.12, { scale: new Vec3(s0 * 1.38, s0 * 1.38, 1) }, { easing: 'backOut' })
-                .start();
+
+        // 3. Shatter ALL matched coins together on the exact same frame!
+        let poppedCount = 0;
+        for (const target of chainCoins) {
+            if (!target?.isValid || !target.active) continue;
+            const tx = target.position.x;
+            const ty = target.position.y;
+            const col = this._paletteColorFor((target as CoinWithLink).__memeLink) ?? primaryCol;
+            poppedCount++;
+
+            this._spawnShatterBurst(tx, ty, col, 34);
+            cb.onCoinEliminated?.(target, poppedCount, total);
+
+            if (target.isValid) {
+                Tween.stopAllByTarget(target);
+                target.active = false;
+                target.removeFromParent();
+                target.destroy();
+            }
         }
-        UITweens.sfx('tick', 1.25);
-        Haptics.tap();
 
-        // 2. Simultaneous detonation: anchor AND all linked coins disappear on the exact same frame!
-        this.scheduleOnce(() => {
-            if (token !== this._cascadeToken || !this.isValid || !gl.isValid) {
-                this._isCascading = false;
-                return;
+        this._overlayGfx?.clear();
+        if (this._readyBadge?.isValid) this._readyBadge.active = false;
+
+        if (poppedCount > 0) {
+            const pops = Math.min(4, poppedCount);
+            SoundManager.instance?.playCollisionCoin(1.15);
+            for (let k = 1; k < pops; k++) {
+                const pitch = Math.min(2.15, 1.15 + k * 0.18);
+                this.scheduleOnce(() => {
+                    if (this.isValid) SoundManager.instance?.playCollisionCoin(pitch);
+                }, k * 0.032);
             }
+            Haptics.combo(Math.min(5, poppedCount));
+            gl.hitEffectManager?.shakeCamera(0.11, new Vec2(0, 1), Math.min(14, 6 + poppedCount * 1.4));
+        }
 
-            let sumX = 0;
-            let sumY = 0;
-            let poppedCount = 0;
-            const burstCol = total >= 5 ? SKETCH_RED : (total >= 3 ? SKETCH_YELLOW : beamColor);
+        cb.onComplete(poppedCount);
+    }
 
-            for (const st of steps) {
-                this._activeBeams.push({
-                    x0: st.fromX, y0: st.fromY, x1: st.toX, y1: st.toY,
-                    color: burstCol,
-                    ttl: 0.42,
-                    maxTtl: 0.42,
-                });
-            }
+    private _paletteColorFor(meta?: CoinLinkMeta): Color {
+        const idx = meta?.colorIdx ?? 0;
+        const vivid = [
+            new Color(235, 58, 52, 255),   // crisp red
+            new Color(44, 134, 242, 255),  // crisp blue
+            new Color(52, 198, 72, 255),   // crisp green
+            new Color(248, 192, 36, 255),  // crisp gold
+        ];
+        return vivid[Math.abs(idx) % vivid.length];
+    }
 
-            for (let i = 0; i < allTargets.length; i++) {
-                const target = allTargets[i];
-                if (!target?.isValid || !target.active) continue;
-                const tx = target.position.x;
-                const ty = target.position.y;
-                poppedCount++;
-                sumX += tx;
-                sumY += ty;
-
-                // Simultaneous hand-drawn comic starburst + crayon confetti on every coin in the chain
-                this._starbursts.push({
-                    x: tx, y: ty,
-                    r: 40 + Math.min(34, total * 4),
-                    color: burstCol,
-                    seed: (i + 1) * 37 + Math.round(Math.abs(tx + ty)),
-                    ttl: 0.34,
-                    maxTtl: 0.34,
-                });
-                this._spawnCrayonConfetti(tx, ty, burstCol, 10 + Math.min(8, total));
-
-                cb.onCoinEliminated?.(target, poppedCount, total);
-
-                if (target.isValid) {
-                    Tween.stopAllByTarget(target);
-                    target.active = false;
-                    target.removeFromParent();
-                    target.destroy();
-                }
-            }
-
-            // Immediately clear preview arrows/rings so nothing lingers on vanished coins
-            this._overlayGfx?.clear();
-
-            if (poppedCount > 0) {
-                const cx = sumX / poppedCount;
-                const cy = sumY / poppedCount;
-                const pitch = Math.min(2.1, 1.05 + poppedCount * 0.12);
-                SoundManager.instance?.playCollisionCoin(pitch);
-                if (poppedCount >= 2) {
-                    UITweens.sfx('clink', Math.min(2.0, 1.15 + poppedCount * 0.08));
-                }
-                Haptics.combo(Math.min(6, poppedCount + 1));
-                gl.hitEffectManager?.shakeCamera(
-                    0.22,
-                    new Vec2(0, 1),
-                    Math.min(26, 10 + poppedCount * 2.2),
-                );
-
-                const label = poppedCount >= 10
-                    ? `UNSTOPPABLE ×${poppedCount}!!`
-                    : poppedCount >= 6
-                        ? `CRAZY ×${poppedCount}!!`
-                        : poppedCount >= 3
-                            ? `×${poppedCount} CHAIN POP!`
-                            : `×2 CHAIN POP!`;
-                this._spawnComicStamp(gl.coinGroup, cx, cy + 38, label, burstCol, poppedCount >= 3);
-            }
-
-            this._isCascading = false;
-            cb.onComplete(poppedCount);
-        }, 0.13);
+    private _spawnShatterBurst(x: number, y: number, color: Color, count: number): void {
+        // Double expanding Bubble-Storm splash shockwave rings
+        this._rings.push({
+            x, y,
+            r0: 18,
+            r1: 86,
+            color,
+            ttl: 0.36,
+            maxTtl: 0.36,
+        });
+        this._rings.push({
+            x, y,
+            r0: 10,
+            r1: 58,
+            color: new Color(255, 255, 255, 255),
+            ttl: 0.24,
+            maxTtl: 0.24,
+        });
+        const highlight = new Color(
+            Math.min(255, color.r + 75),
+            Math.min(255, color.g + 75),
+            Math.min(255, color.b + 75),
+            255,
+        );
+        for (let i = 0; i < count; i++) {
+            const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.45;
+            const spd = 170 + Math.random() * 410;
+            const ttl = 0.40 + Math.random() * 0.28;
+            this._droplets.push({
+                x: x + Math.cos(ang) * (4 + Math.random() * 14),
+                y: y + Math.sin(ang) * (4 + Math.random() * 14),
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                r: 4.0 + Math.random() * 5.2,
+                color: i % 4 === 0 ? highlight : color,
+                ttl,
+                maxTtl: ttl,
+            });
+        }
     }
 
     protected update(dt: number): void {
@@ -315,7 +364,6 @@ export class MemeChainLink extends Component {
         const safeDt = Math.min(dt, 0.05);
         this._pulseTime += safeDt;
 
-        // Keep overlay above coins
         const group = gl.coinGroup;
         if (this.node.parent === group) {
             const topIdx = group.children.length - 1;
@@ -324,32 +372,16 @@ export class MemeChainLink extends Component {
             }
         }
 
-        // Update facing angles from moving coins so players steer arrows with their shots
-        for (const child of group.children) {
-            if (!child?.isValid || !child.active) continue;
-            const ctrl = child.getComponent(CoinController);
-            if (!ctrl || ctrl.isKnockingOut) continue;
-            if (child.getComponent(BombCoinMarker) || child.getComponent(FakeCoinDecoy)) continue;
-            const c = child as CoinWithLink;
-            if (!c.__memeLink) MemeChainLink.tagCoin(child);
-            const rb = child.getComponent(RigidBody2D);
-            if (rb) {
-                const v = rb.linearVelocity;
-                if (Math.hypot(v.x, v.y) > 1.2) {
-                    c.__memeLink!.facingRad = Math.atan2(v.y, v.x);
-                }
-            }
-        }
-
-        if (MemeChainLink._visible) {
-            this._drawArrowsAndPreviews();
+        if (MemeChainLink._visible && !this._isCascading && !gl.isAnimating) {
+            this._drawShapesAndPreviews();
         } else {
             this._overlayGfx?.clear();
+            if (this._readyBadge?.isValid) this._readyBadge.active = false;
         }
         this._drawActiveBeams(safeDt);
     }
 
-    private _collectLinkables(anchor?: Node | null): {
+    private _collectLinkables(anchor?: Node | null, exclude?: Node | null): {
         list: LinkableCoin[];
         nodeById: Map<number, Node>;
         anchorId: number;
@@ -362,7 +394,7 @@ export class MemeChainLink extends Component {
 
         let nextId = 0;
         for (const child of group.children) {
-            if (!child?.isValid || !child.active) continue;
+            if (!child?.isValid || !child.active || child === exclude) continue;
             const ctrl = child.getComponent(CoinController);
             if (!ctrl || ctrl.isKnockingOut) continue;
             if (child.getComponent(BombCoinMarker) || child.getComponent(FakeCoinDecoy)) continue;
@@ -377,7 +409,6 @@ export class MemeChainLink extends Component {
                 id,
                 x: child.position.x,
                 y: child.position.y,
-                facingRad: meta.facingRad,
                 matchKey,
                 profile: meta.profile,
             });
@@ -385,23 +416,74 @@ export class MemeChainLink extends Component {
         return { list, nodeById, anchorId };
     }
 
-    /** Draw bold hand-drawn crayon directional arrows, reach ticks, highlighter rings, & marching chain connectors. */
-    private _drawArrowsAndPreviews(): void {
+    /** Draw subtle search-shape zones (`circle`/`rect`/`cross`/`diamond`) + marching link connectors. */
+    private _drawShapesAndPreviews(): void {
         const g = this._overlayGfx;
         if (!g?.isValid) return;
         g.clear();
 
-        const { list, nodeById } = this._collectLinkables();
-        if (list.length === 0) return;
+        // Exclude the shooter coin that will be eaten first (either currently aiming or sole locked shooter)
+        const ap = this._aimPreview;
+        let eatenShooter: Node | null = ap?.shooter ?? null;
+        if (!eatenShooter && this._gl?.coinGroup?.isValid) {
+            let allowedCount = 0;
+            let soleAllowed: Node | null = null;
+            for (const ch of this._gl.coinGroup.children) {
+                if (!ch?.isValid || !ch.active) continue;
+                const ctrl = ch.getComponent(CoinController);
+                if (ctrl?.allowedOperation && !ctrl.isKnockingOut) {
+                    allowedCount++;
+                    soleAllowed = ch;
+                }
+            }
+            if (allowedCount === 1) eatenShooter = soleAllowed;
+        }
+        const { list, nodeById } = this._collectLinkables(null, eatenShooter);
+        if (list.length === 0) {
+            if (this._readyBadge?.isValid) this._readyBadge.active = false;
+            return;
+        }
 
-        const pulse = 0.5 + 0.5 * Math.sin(this._pulseTime * 6.5);
+        const pulse = 0.5 + 0.5 * Math.sin(this._pulseTime * 6.0);
         const linkedIds = new Set<number>();
         const drawnPairs = new Set<string>();
+        let bestChainCount = 0;
+        let bestBadgeX = 0;
+        let bestBadgeY = 0;
 
-        // 1. Marching hand-drawn crayon connectors between currently aligned matching coins
+        // 0. If aiming near a target coin, draw THAT coin's exact search shape (`circle`/`rect`/`cross`/`diamond`)!
+        if (ap && ap.shooter?.isValid) {
+            let nearest: LinkableCoin | null = null;
+            let nearestDist = 96;
+            for (const c of list) {
+                const d = Math.hypot(c.x - ap.x, c.y - ap.y);
+                if (d < nearestDist) {
+                    nearestDist = d;
+                    nearest = c;
+                }
+            }
+            if (nearest) {
+                this._drawSearchShapeOutline(g, nearest, pulse);
+                const aimSteps = findLinkChain(list, nearest.id);
+                if (aimSteps.length > 0) {
+                    bestChainCount = aimSteps.length + 1;
+                    bestBadgeX = nearest.x;
+                    bestBadgeY = nearest.y + 36;
+                }
+            }
+        }
+
+        // 1. Marching connectors between all currently shape-linked matching coins
+        const marchOffset = (this._pulseTime * 48) % 24;
         for (const a of list) {
+            const chainSteps = findLinkChain(list, a.id);
+            if (chainSteps.length > 0 && chainSteps.length + 1 > bestChainCount) {
+                bestChainCount = chainSteps.length + 1;
+                bestBadgeX = (a.x + chainSteps[0].toX) * 0.5;
+                bestBadgeY = (a.y + chainSteps[0].toY) * 0.5 + 30;
+            }
             for (const b of list) {
-                if (!isCoinInLinkCone(a, b, null)) continue;
+                if (!isCoinInLinkShape(a, b)) continue;
                 linkedIds.add(a.id);
                 linkedIds.add(b.id);
                 const pairKey = a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`;
@@ -409,115 +491,94 @@ export class MemeChainLink extends Component {
                 drawnPairs.add(pairKey);
 
                 const col = a.profile.accent;
-                const marchOffset = (this._pulseTime * 48) % 24;
-
-                // Graphite pencil under-stroke so it pops on both white paper and photo table
-                g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, Math.round(135 + pulse * 70));
-                g.lineWidth = 6.2;
-                this._drawDashedLine(g, a.x, a.y, b.x, b.y, 13, 11, marchOffset);
+                g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, Math.round(125 + pulse * 65));
+                g.lineWidth = 5.6;
+                this._drawDashedLine(g, a.x, a.y, b.x, b.y, 12, 10, marchOffset);
                 g.stroke();
 
-                // Bright crayon top-stroke
-                g.strokeColor = new Color(col.r, col.g, col.b, Math.round(210 + pulse * 45));
-                g.lineWidth = 3.6;
-                this._drawDashedLine(g, a.x, a.y, b.x, b.y, 13, 11, marchOffset);
-                g.stroke();
-
-                // Midpoint directional arrow chevron showing link flow
-                const mx = (a.x + b.x) * 0.5;
-                const my = (a.y + b.y) * 0.5;
-                const ang = Math.atan2(b.y - a.y, b.x - a.x);
-                const ca = Math.cos(ang);
-                const sa = Math.sin(ang);
-                g.fillColor = SKETCH_YELLOW;
-                g.moveTo(mx + ca * 9, my + sa * 9);
-                g.lineTo(mx - ca * 5 - sa * 6, my - sa * 5 + ca * 6);
-                g.lineTo(mx - ca * 5 + sa * 6, my - sa * 5 - ca * 6);
-                g.close();
-                g.fill();
-                g.strokeColor = SKETCH_INK;
-                g.lineWidth = 2.0;
-                g.moveTo(mx + ca * 9, my + sa * 9);
-                g.lineTo(mx - ca * 5 - sa * 6, my - sa * 5 + ca * 6);
-                g.lineTo(mx - ca * 5 + sa * 6, my - sa * 5 - ca * 6);
-                g.close();
+                g.strokeColor = new Color(col.r, col.g, col.b, Math.round(205 + pulse * 45));
+                g.lineWidth = 3.2;
+                this._drawDashedLine(g, a.x, a.y, b.x, b.y, 12, 10, marchOffset);
                 g.stroke();
             }
         }
 
-        // 2. Chunky hand-drawn directional chevron arrow(s) + live-chain highlighter ring on coins
+        // 2. Pulsing ring around coins currently ready to shatter together
         for (const c of list) {
+            if (!linkedIds.has(c.id)) continue;
             const node = nodeById.get(c.id);
-            const ctrl = node?.getComponent(CoinController);
             const ut = node?.getComponent(UITransform);
             const r = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : (this._gl?.coinRadius ?? 24);
-            const dirs = c.profile.linkDirs;
-            const step = (Math.PI * 2) / dirs;
-            const col = c.profile.accent;
-            const isLinked = linkedIds.has(c.id);
+            const ringR = r + 5 + pulse * 3.0;
 
-            // Pulsing wobbly crayon ring around any coin currently ready to chain-link!
-            if (isLinked) {
-                const ringR = r + 5 + pulse * 3.5;
-                g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, 170);
-                g.lineWidth = 4.6;
-                g.circle(c.x, c.y, ringR);
-                g.stroke();
+            g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, 165);
+            g.lineWidth = 4.4;
+            g.circle(c.x, c.y, ringR);
+            g.stroke();
 
-                g.strokeColor = new Color(SKETCH_YELLOW.r, SKETCH_YELLOW.g, SKETCH_YELLOW.b, 245);
-                g.lineWidth = 2.8;
-                g.circle(c.x, c.y, ringR);
-                g.stroke();
+            g.strokeColor = new Color(SKETCH_YELLOW.r, SKETCH_YELLOW.g, SKETCH_YELLOW.b, 245);
+            g.lineWidth = 2.6;
+            g.circle(c.x, c.y, ringR);
+            g.stroke();
+        }
+
+        // 3. Floating "CHAIN ×N!" / "FULL CLEAR!!" badge on the best ready cluster
+        if (this._readyBadge?.isValid && this._readyLabel?.isValid) {
+            if (bestChainCount >= 2) {
+                this._readyBadge.active = true;
+                this._readyBadge.setPosition(bestBadgeX, bestBadgeY + Math.sin(this._pulseTime * 5) * 3, 0);
+                const s = 0.96 + pulse * 0.08;
+                this._readyBadge.setScale(s, s, 1);
+                this._readyLabel.string = bestChainCount >= list.length
+                    ? 'FULL CLEAR!!'
+                    : `CHAIN ×${bestChainCount}!`;
+            } else {
+                this._readyBadge.active = false;
             }
+        }
+    }
 
-            // Subtle pencil reach sight-line on the active shooter coin so players see its link range
-            if (ctrl?.allowedOperation && !ctrl.isDragging) {
-                for (let k = 0; k < dirs; k++) {
-                    const ang = c.facingRad + k * step;
-                    const ca = Math.cos(ang);
-                    const sa = Math.sin(ang);
-                    const x0 = c.x + ca * (r + 16);
-                    const y0 = c.y + sa * (r + 16);
-                    const x1 = c.x + ca * Math.min(c.profile.linkRange, r + 150);
-                    const y1 = c.y + sa * Math.min(c.profile.linkRange, r + 150);
-                    g.strokeColor = new Color(col.r, col.g, col.b, 110);
-                    g.lineWidth = 2.0;
-                    this._drawDashedLine(g, x0, y0, x1, y1, 7, 9, 0);
-                    g.stroke();
-                }
-            }
+    /** Draw a coin's search shape (`circle` / `rect` / `cross` / `diamond`) while aiming at it. */
+    private _drawSearchShapeOutline(g: Graphics, c: LinkableCoin, pulse: number): void {
+        const p = c.profile;
+        const fillAlpha = Math.round(24 + pulse * 18);
+        const strokeAlpha = Math.round(140 + pulse * 70);
+        g.fillColor = new Color(p.accent.r, p.accent.g, p.accent.b, fillAlpha);
+        g.strokeColor = new Color(p.accent.r, p.accent.g, p.accent.b, strokeAlpha);
+        g.lineWidth = 2.4;
 
-            // Bold hand-drawn crayon chevron pointer(s) on the coin rim
-            for (let k = 0; k < dirs; k++) {
-                const ang = c.facingRad + k * step;
-                const ca = Math.cos(ang);
-                const sa = Math.sin(ang);
-                const tipDist = r + (isLinked ? 17 : 14);
-                const baseDist = r + 2;
-                const wing = isLinked ? 8.5 : 7.0;
-
-                const tipX = c.x + ca * tipDist;
-                const tipY = c.y + sa * tipDist;
-                const bx = c.x + ca * baseDist;
-                const by = c.y + sa * baseDist;
-                const wx = -sa * wing;
-                const wy = ca * wing;
-
-                g.fillColor = isLinked ? SKETCH_YELLOW : new Color(col.r, col.g, col.b, 245);
-                g.moveTo(tipX, tipY);
-                g.lineTo(bx + wx, by + wy);
-                g.lineTo(bx - wx, by - wy);
-                g.close();
-                g.fill();
-
-                g.strokeColor = SKETCH_INK;
-                g.lineWidth = 2.4;
-                g.moveTo(tipX, tipY);
-                g.lineTo(bx + wx, by + wy);
-                g.lineTo(bx - wx, by - wy);
-                g.close();
-                g.stroke();
-            }
+        if (p.shape === 'circle') {
+            g.circle(c.x, c.y, p.radius);
+            g.fill();
+            g.circle(c.x, c.y, p.radius);
+            g.stroke();
+        } else if (p.shape === 'rect') {
+            g.rect(c.x - p.halfW, c.y - p.halfH, p.halfW * 2, p.halfH * 2);
+            g.fill();
+            g.rect(c.x - p.halfW, c.y - p.halfH, p.halfW * 2, p.halfH * 2);
+            g.stroke();
+        } else if (p.shape === 'cross') {
+            g.rect(c.x - p.halfW, c.y - p.halfH, p.halfW * 2, p.halfH * 2);
+            g.rect(c.x - p.halfH, c.y - p.halfW, p.halfH * 2, p.halfW * 2);
+            g.fill();
+            g.rect(c.x - p.halfW, c.y - p.halfH, p.halfW * 2, p.halfH * 2);
+            g.stroke();
+            g.rect(c.x - p.halfH, c.y - p.halfW, p.halfH * 2, p.halfW * 2);
+            g.stroke();
+        } else {
+            // diamond
+            g.moveTo(c.x, c.y + p.radius);
+            g.lineTo(c.x + p.radius, c.y);
+            g.lineTo(c.x, c.y - p.radius);
+            g.lineTo(c.x - p.radius, c.y);
+            g.close();
+            g.fill();
+            g.moveTo(c.x, c.y + p.radius);
+            g.lineTo(c.x + p.radius, c.y);
+            g.lineTo(c.x, c.y - p.radius);
+            g.lineTo(c.x - p.radius, c.y);
+            g.close();
+            g.stroke();
         }
     }
 
@@ -525,9 +586,8 @@ export class MemeChainLink extends Component {
         const g = this._beamGfx;
         if (!g?.isValid) return;
         g.clear();
-        if (this._activeBeams.length === 0 && this._starbursts.length === 0 && this._confetti.length === 0) return;
+        if (this._activeBeams.length === 0 && this._rings.length === 0 && this._droplets.length === 0) return;
 
-        // 1. Thick jagged comic-book pencil & crayon lightning beams
         for (let i = this._activeBeams.length - 1; i >= 0; i--) {
             const b = this._activeBeams[i];
             b.ttl -= dt;
@@ -536,195 +596,48 @@ export class MemeChainLink extends Component {
                 continue;
             }
             const t = b.ttl / b.maxTtl;
-            const dx = b.x1 - b.x0;
-            const dy = b.y1 - b.y0;
-            const len = Math.max(1, Math.hypot(dx, dy));
-            const nx = -dy / len;
-            const ny = dx / len;
-            const segs = Math.max(3, Math.min(9, Math.round(len / 40)));
-
-            // Graphite comic ink outer stroke
-            g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, Math.round(230 * t));
-            g.lineWidth = 10 * t + 3;
+            g.strokeColor = new Color(b.color.r, b.color.g, b.color.b, Math.round(220 * t));
+            g.lineWidth = 5 * t + 1;
             g.moveTo(b.x0, b.y0);
-            for (let s = 1; s < segs; s++) {
-                const f = s / segs;
-                const zig = ((s % 2 === 0 ? 1 : -1) * (10 + Math.sin(this._pulseTime * 34 + s) * 4));
-                g.lineTo(b.x0 + dx * f + nx * zig, b.y0 + dy * f + ny * zig);
-            }
-            g.lineTo(b.x1, b.y1);
-            g.stroke();
-
-            // Vibrant crayon fill bolt
-            g.strokeColor = new Color(b.color.r, b.color.g, b.color.b, Math.round(255 * t));
-            g.lineWidth = 6 * t + 1.5;
-            g.moveTo(b.x0, b.y0);
-            for (let s = 1; s < segs; s++) {
-                const f = s / segs;
-                const zig = ((s % 2 === 0 ? 1 : -1) * (10 + Math.sin(this._pulseTime * 34 + s) * 4));
-                g.lineTo(b.x0 + dx * f + nx * zig, b.y0 + dy * f + ny * zig);
-            }
-            g.lineTo(b.x1, b.y1);
-            g.stroke();
-
-            // Sketchbook cream center highlight
-            g.strokeColor = new Color(255, 252, 236, Math.round(240 * t));
-            g.lineWidth = 2.2 * t + 0.8;
-            g.moveTo(b.x0, b.y0);
-            for (let s = 1; s < segs; s++) {
-                const f = s / segs;
-                const zig = ((s % 2 === 0 ? 1 : -1) * 5);
-                g.lineTo(b.x0 + dx * f + nx * zig, b.y0 + dy * f + ny * zig);
-            }
             g.lineTo(b.x1, b.y1);
             g.stroke();
         }
 
-        // 2. Hand-drawn spiky comic starbursts ("BAM!" / "POP!")
-        for (let i = this._starbursts.length - 1; i >= 0; i--) {
-            const sb = this._starbursts[i];
-            sb.ttl -= dt;
-            if (sb.ttl <= 0) {
-                this._starbursts.splice(i, 1);
+        for (let i = this._rings.length - 1; i >= 0; i--) {
+            const rg = this._rings[i];
+            rg.ttl -= dt;
+            if (rg.ttl <= 0) {
+                this._rings.splice(i, 1);
                 continue;
             }
-            const progress = 1 - sb.ttl / sb.maxTtl;
-            const alpha = Math.round(255 * (1 - progress * progress));
-            const scale = 0.55 + progress * 0.95;
-            const spikes = 10;
+            const p = 1 - rg.ttl / rg.maxTtl;
+            const ease = 1 - (1 - p) * (1 - p);
+            const rad = rg.r0 + (rg.r1 - rg.r0) * ease;
+            const alpha = Math.round(230 * (1 - p));
+            g.strokeColor = new Color(rg.color.r, rg.color.g, rg.color.b, alpha);
+            g.lineWidth = 4.5 * (1 - p) + 1;
+            g.circle(rg.x, rg.y, rad);
+            g.stroke();
+        }
 
-            g.fillColor = new Color(sb.color.r, sb.color.g, sb.color.b, alpha);
-            for (let k = 0; k < spikes * 2; k++) {
-                const a = (k / (spikes * 2)) * Math.PI * 2 + sb.seed * 0.17;
-                const rad = (k % 2 === 0 ? sb.r : sb.r * 0.46) * scale * (0.9 + ((sb.seed + k * 13) % 7) * 0.03);
-                const px = sb.x + Math.cos(a) * rad;
-                const py = sb.y + Math.sin(a) * rad;
-                if (k === 0) g.moveTo(px, py);
-                else g.lineTo(px, py);
+        for (let i = this._droplets.length - 1; i >= 0; i--) {
+            const d = this._droplets[i];
+            d.ttl -= dt;
+            if (d.ttl <= 0) {
+                this._droplets.splice(i, 1);
+                continue;
             }
-            g.close();
+            d.x += d.vx * dt;
+            d.y += d.vy * dt;
+            d.vx *= 0.90;
+            d.vy = d.vy * 0.90 - 260 * dt;
+            const life = d.ttl / d.maxTtl;
+            const rad = d.r * (0.35 + 0.65 * life);
+            const alpha = Math.round(255 * Math.min(1, life * 1.4));
+            g.fillColor = new Color(d.color.r, d.color.g, d.color.b, alpha);
+            g.circle(d.x, d.y, rad);
             g.fill();
-
-            g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, alpha);
-            g.lineWidth = 2.6;
-            for (let k = 0; k < spikes * 2; k++) {
-                const a = (k / (spikes * 2)) * Math.PI * 2 + sb.seed * 0.17;
-                const rad = (k % 2 === 0 ? sb.r : sb.r * 0.46) * scale * (0.9 + ((sb.seed + k * 13) % 7) * 0.03);
-                const px = sb.x + Math.cos(a) * rad;
-                const py = sb.y + Math.sin(a) * rad;
-                if (k === 0) g.moveTo(px, py);
-                else g.lineTo(px, py);
-            }
-            g.close();
-            g.stroke();
         }
-
-        // 3. Flying hand-drawn crayon confetti strokes
-        for (let i = this._confetti.length - 1; i >= 0; i--) {
-            const p = this._confetti[i];
-            p.ttl -= dt;
-            if (p.ttl <= 0) {
-                this._confetti.splice(i, 1);
-                continue;
-            }
-            p.x += p.vx * dt;
-            p.y += p.vy * dt;
-            p.vx *= 0.93;
-            p.vy *= 0.93;
-            p.ang += p.vAng * dt;
-            const alpha = Math.round(255 * (p.ttl / p.maxTtl));
-            const ca = Math.cos(p.ang);
-            const sa = Math.sin(p.ang);
-
-            g.strokeColor = new Color(SKETCH_INK.r, SKETCH_INK.g, SKETCH_INK.b, alpha);
-            g.lineWidth = 5.4;
-            g.moveTo(p.x - ca * p.len, p.y - sa * p.len);
-            g.lineTo(p.x + ca * p.len, p.y + sa * p.len);
-            g.stroke();
-
-            g.strokeColor = new Color(p.color.r, p.color.g, p.color.b, alpha);
-            g.lineWidth = 3.2;
-            g.moveTo(p.x - ca * p.len, p.y - sa * p.len);
-            g.lineTo(p.x + ca * p.len, p.y + sa * p.len);
-            g.stroke();
-        }
-    }
-
-    private _spawnCrayonConfetti(x: number, y: number, primary: Color, count: number): void {
-        const palette = [primary, SKETCH_YELLOW, SKETCH_RED, SKETCH_PAPER];
-        for (let i = 0; i < count; i++) {
-            const ang = (i / count) * Math.PI * 2 + (Math.random() - 0.5) * 0.5;
-            const spd = 160 + Math.random() * 260;
-            this._confetti.push({
-                x, y,
-                vx: Math.cos(ang) * spd,
-                vy: Math.sin(ang) * spd,
-                ang: Math.random() * Math.PI * 2,
-                vAng: (Math.random() - 0.5) * 14,
-                len: 6 + Math.random() * 7,
-                color: palette[i % palette.length],
-                ttl: 0.42 + Math.random() * 0.22,
-                maxTtl: 0.64,
-            });
-        }
-    }
-
-    /** Crooked hand-drawn comic paper stamp ("POP ×2!", "CRAZY ×5!") — pure sketchbook style, zero neon slop. */
-    private _spawnComicStamp(
-        parent: Node,
-        x: number,
-        y: number,
-        text: string,
-        crayonColor: Color,
-        big: boolean,
-    ): void {
-        if (!parent?.isValid) return;
-        const stamp = new Node('ChainComicStamp');
-        stamp.layer = parent.layer;
-        parent.addChild(stamp);
-        const w = Math.max(big ? 210 : 144, text.length * (big ? 15 : 12) + 28);
-        const h = big ? 48 : 38;
-        stamp.addComponent(UITransform).setContentSize(w, h);
-        stamp.setPosition(x, y, 0);
-        stamp.angle = (Math.random() - 0.5) * 12;
-
-        const g = stamp.addComponent(Graphics);
-        SketchDraw.box(g, -w / 2, -h / 2, w, h, crayonColor, Math.round(Math.abs(x + y) + text.length * 19), {
-            paperBase: false,
-            scribbleDensity: 8,
-            inkWidth: 2.6,
-            wobble: 2.4,
-        });
-
-        const ln = new Node('Txt');
-        ln.layer = stamp.layer;
-        stamp.addChild(ln);
-        ln.addComponent(UITransform).setContentSize(w - 10, h);
-        const lbl = ln.addComponent(Label);
-        lbl.fontSize = big ? 24 : 19;
-        lbl.lineHeight = h;
-        lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
-        lbl.verticalAlign = Label.VerticalAlign.CENTER;
-        lbl.overflow = Label.Overflow.SHRINK;
-        SketchDraw.styleLabel(lbl, true);
-        lbl.string = text;
-
-        const op = stamp.addComponent(UIOpacity);
-        op.opacity = 255;
-        stamp.setScale(0.35, 0.35, 1);
-
-        tween(stamp)
-            .to(0.10, { scale: new Vec3(1.18, 1.18, 1) }, { easing: 'backOut' })
-            .to(0.08, { scale: new Vec3(1.0, 1.0, 1) })
-            .to(big ? 0.65 : 0.45, { position: new Vec3(x, y + (big ? 44 : 32), 0) }, { easing: 'quadOut' })
-            .call(() => {
-                if (stamp.isValid) stamp.destroy();
-            })
-            .start();
-        tween(op)
-            .delay(big ? 0.48 : 0.32)
-            .to(0.24, { opacity: 0 })
-            .start();
     }
 
     private _drawDashedLine(

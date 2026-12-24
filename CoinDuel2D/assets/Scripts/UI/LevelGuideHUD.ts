@@ -158,7 +158,7 @@ export class LevelGuideHUD extends Component {
             '2. NO 2-COIN FOULS: Green ring = clean hit.\n' +
             '    Red hitbox ring = 2+ coins (FOUL!).\n' +
             '3. BANK SHOTS (×2 / ×3): Bounce off a rail first for bonus score.\n' +
-            '4. DVD PUSH (Stage 3+): Same-color DVD deflects flying shots!\n' +
+            '4. CHAIN STRIKE: Each meme has a shape zone (circle/row/cross) — hit 1 coin to pop all matching coins inside together!\n' +
             '5. TAP TO REWIND: Miss or foul? Tap anywhere to rewind.';
 
         const okBtn = new Node('GotItBtn');

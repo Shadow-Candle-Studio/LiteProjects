@@ -1074,6 +1074,7 @@ export class GameScene extends Component {
         const wallThickness = data.wall.thickness;
         this.tableController.wallThickness = wallThickness;
         this.gameLogic.wallThickness = wallThickness;
+        this.tableController.gaps = [];
         this.tableController.gapWidth = 0;
         this.gameLogic.gaps = [];
         this.gameLogic.gapWidth = 0;
@@ -1136,8 +1137,35 @@ export class GameScene extends Component {
         this.uiManager.setScore(0);
         this.onGameStart();
 
-        // Keep the exact same visual display as playing that stage (including DVD on Stage 3+).
-        DvdBackdrop.setActive(this._levelIndex + 1 >= 3);
+        // Disable Tornado effect in Level Mode so hits and Chain Strikes stay crisp & clean.
+        if (GameScene.mode === GameMode.Level && this.gameLogic?.hitEffectManager) {
+            this.gameLogic.hitEffectManager.enableTornado = false;
+        }
+        // Mutually-exclusive table hazard: Edge Holes and Bounce DVD NEVER appear at the same time!
+        const hasAuthoredHoles = (this.tableController?.gaps?.length ?? 0) > 0;
+        if (hasAuthoredHoles) {
+            DvdBackdrop.setActive(false);
+        } else if (GameScene.exampleStageMode || this._levelIndex + 1 <= 2) {
+            DvdBackdrop.setActive(false);
+        } else if (data.dvd) {
+            DvdBackdrop.setActive(true);
+        } else {
+            const roll = Math.random();
+            if (roll < 0.35 && this.tableController) {
+                const holes = TableController.randomEdgeHoles(this.tableController.tableWidth, this.tableController.tableHeight, 2);
+                const holeW = 108;
+                this.tableController.gaps = holes;
+                this.tableController.gapWidth = holeW;
+                this.gameLogic.gaps = holes;
+                this.gameLogic.gapWidth = holeW;
+                this.tableController.drawTable();
+                DvdBackdrop.setActive(false);
+            } else if (roll < 0.70) {
+                DvdBackdrop.setActive(true);
+            } else {
+                DvdBackdrop.setActive(false);
+            }
+        }
         this.gameLogic.inputLocked = GameScene.exampleStageMode;
         this._exampleCoins = spawnedCoins.slice();
         if (GameScene.exampleStageMode) {
@@ -1764,7 +1792,7 @@ export class GameScene extends Component {
             hitEffectManager.enableHitSubCamera = hitConfig.enableHitSubCamera;
             hitEffectManager.enableHitTracking = hitConfig.enableHitTracking;
             hitEffectManager.enableKnockOut = hitConfig.enableKnockOut;
-            hitEffectManager.enableTornado = hitConfig.enableTornado;
+            hitEffectManager.enableTornado = GameScene.mode !== GameMode.Level && hitConfig.enableTornado;
             // 数值参数
             hitEffectManager.cameraZoomInDuration = hitConfig.cameraZoomInDuration;
             hitEffectManager.cameraZoomOutDuration = hitConfig.cameraZoomOutDuration;

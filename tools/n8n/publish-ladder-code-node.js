@@ -15,10 +15,10 @@ const input = $input.first().json || {};
 const LADDER_SCHEMA_VERSION = 2;
 const DEFAULT = {
   tiers: [
-    { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40 },
-    { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40 },
-    { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45 },
-    { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50 },
+    { fromStreak: 0, name: 'Bronze', aiAccuracy: 0.55, aiShotPower: 0.95, aiDelay: 0.9, turnSeconds: 12, coins: 7, colors: 2, memes: 2, walls: 0, mud: 0, passes: 2, maxShots: 40, dvd: false },
+    { fromStreak: 2, name: 'Silver', aiAccuracy: 0.7, aiShotPower: 1, aiDelay: 0.7, turnSeconds: 11, coins: 8, colors: 3, memes: 2, walls: 1, mud: 1, passes: 2, maxShots: 40, dvd: false },
+    { fromStreak: 5, name: 'Gold', aiAccuracy: 0.8, aiShotPower: 1, aiDelay: 0.6, turnSeconds: 10, coins: 9, colors: 3, memes: 3, walls: 2, mud: 1, passes: 1, maxShots: 45, dvd: false },
+    { fromStreak: 8, name: 'Diamond', aiAccuracy: 0.88, aiShotPower: 1.05, aiDelay: 0.5, turnSeconds: 9, coins: 10, colors: 4, memes: 3, walls: 3, mud: 2, passes: 1, maxShots: 50, dvd: false },
   ],
   memePool: ['1', '2', '5', '8'],
   rewards: { pullEveryNWins: 1, milestones: [3, 5, 10, 20] },
@@ -28,7 +28,7 @@ const LIMITS = {
   coins: [3, 16], colors: [1, 4], memes: [1, 4], walls: [0, 6], mud: [0, 4], passes: [0, 5], maxShots: [10, 200],
   fromStreak: [0, 9999], pullEveryNWins: [0, 100],
 };
-const TIER_FIELDS = ['fromStreak', 'name', 'aiAccuracy', 'aiShotPower', 'aiDelay', 'turnSeconds', 'coins', 'colors', 'memes', 'walls', 'mud', 'passes', 'maxShots', 'coinsPerColor'];
+const TIER_FIELDS = ['fromStreak', 'name', 'aiAccuracy', 'aiShotPower', 'aiDelay', 'turnSeconds', 'coins', 'colors', 'memes', 'walls', 'mud', 'passes', 'maxShots', 'coinsPerColor', 'dvd'];
 const MEME_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 function fail(statusCode, error) {
@@ -49,6 +49,16 @@ function str(v, fallback, max) {
   if (typeof v !== 'string' && typeof v !== 'number') return fallback;
   const s = String(v).trim();
   return s ? s.slice(0, max) : fallback;
+}
+function bool(v, fallback) {
+  if (typeof v === 'boolean') return v;
+  if (typeof v === 'number') return v !== 0;
+  if (typeof v === 'string') {
+    const s = v.trim().toLowerCase();
+    if (s === 'true' || s === '1' || s === 'yes' || s === 'on') return true;
+    if (s === 'false' || s === '0' || s === 'no' || s === 'off') return false;
+  }
+  return fallback;
 }
 function tierOf(raw, base) {
   const r = raw && typeof raw === 'object' ? raw : {};
@@ -71,6 +81,7 @@ function tierOf(raw, base) {
     mud: num(r.mud, base.mud, LIMITS.mud, true),
     passes: num(r.passes, base.passes, LIMITS.passes, true),
     maxShots: num(r.maxShots, base.maxShots, LIMITS.maxShots, true),
+    dvd: bool(r.dvd, Boolean(base.dvd)),
   };
 }
 

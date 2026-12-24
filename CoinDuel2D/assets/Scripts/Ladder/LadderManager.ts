@@ -25,6 +25,7 @@ import { JuiceKit } from '../UI/JuiceKit';
 import { UITweens } from '../UI/UITweens';
 import { Haptics } from '../UI/Haptics';
 import { DvdBackdrop } from '../UI/DvdBackdrop';
+import { TableController, GapInfo } from '../TableController';
 import { SoundManager } from '../SoundManager';
 import { SketchDraw, SKETCH_BLUE, SKETCH_GREEN, SKETCH_INK, SKETCH_PAPER, SKETCH_RED, SKETCH_YELLOW } from '../UI/SketchDraw';
 import { MemeChainLink } from '../Meme/MemeChainLink';
@@ -297,6 +298,40 @@ export class LadderManager extends Component {
         const direct = this._gl.ladderHitCoins.filter((c) => this._isLive(c) && c !== shooter && this._faces.has(c));
         const allTouched = this._gl.ladderTouchedCoins.filter((c) => this._isLive(c) && c !== shooter && this._faces.has(c));
 
+        // Edge-hole fall check: prune any coins that fell out of table holes and treat as a foul.
+        if (this._gl.coinFallCount > 0) {
+            for (let i = this._coins.length - 1; i >= 0; i--) {
+                const c = this._coins[i];
+                if (!c?.isValid || !c.active) {
+                    this._faces.delete(c);
+                    this._coins.splice(i, 1);
+                }
+            }
+            this._resetMult(side);
+            this._lastLegalSide = null;
+            SoundManager.instance?.playSecondaryCollision(0.8);
+            this._fxCaption(fxAt, 'HOLE FOUL!', FOUL_RED, 30);
+            if (side === 'player') Haptics.foul();
+
+            const live = this._liveCoins();
+            if (live.length <= 1) {
+                const winner = side === 'player' ? 'ai' : 'player';
+                this._refreshHud();
+                this._finishing = true;
+                this._state = 'resolving';
+                this._refreshPassButton();
+                this.scheduleOnce(() => this._finish(winner === 'player' ? 'win' : 'lose'), 0.6);
+                return;
+            }
+            if (!this._shooter?.isValid || !this._shooter.active) {
+                this._shooter = live[0];
+            }
+            this._shots++;
+            this._refreshHud();
+            this._afterTurn(side);
+            return;
+        }
+
         if (direct.length === 0) {
             this._resetMult(side);
             this._lastLegalSide = null;
@@ -352,6 +387,8 @@ export class LadderManager extends Component {
             const gained = mult * bankMult;
             if (side === 'player') { this._playerScore += gained; this._playerMult = mult + 1; }
             else { this._aiScore += gained; this._aiMult = mult + 1; }
+            const chainCheck = MemeChainLink.instance;
+            const willChain = Boolean(chainCheck && first?.isValid && first.active && this._demoStep === 0 && chainCheck.hasChain(first, shooter));
             if (shooter) this._removeCoin(shooter);
             this._shooter = first;
             this._lastLegalSide = side;
@@ -422,7 +459,7 @@ export class LadderManager extends Component {
             };
 
             const chain = MemeChainLink.instance;
-            if (chain && first?.isValid && first.active && this._demoStep === 0) {
+            if (willChain && chain && first?.isValid && first.active) {
                 this._state = 'resolving';
                 chain.resolveFromAnchor(first, {
                     onCoinEliminated: (popped, stepIndex) => {
@@ -737,7 +774,7 @@ export class LadderManager extends Component {
         if (!gl?.coinPrefab) return;
         this._demoStep = step;
         this._state = 'resolving';
-        DvdBackdrop.setActive(false);
+        this._applyTableHazard('none');
         MemeChainLink.setVisible(false);
         this._hideSelfMarker();
         const token = ++this._turnToken;
@@ -922,7 +959,45 @@ export class LadderManager extends Component {
         this._shooter = this._coins[0] ?? null;
         this._totalTargets = Math.max(1, this._coins.length - 1);
         this._progressShown = 0;
-        DvdBackdrop.setActive(true);
+        // Random mutually-exclusive table hazard: EITHER Bounce DVD OR Edge Holes (never both!).
+        if (this._tier?.dvd) {
+            this._applyTableHazard('dvd');
+        } else {
+            const roll = Math.random();
+            if (roll < 0.35) this._applyTableHazard('holes');
+            else if (roll < 0.70) this._applyTableHazard('dvd');
+            else this._applyTableHazard('none');
+        }
+    }
+
+    /** Apply mutually-exclusive table edge holes or bouncing DVD (guaranteed never active together). */
+    private _applyTableHazard(mode: 'none' | 'dvd' | 'holes'): void {
+        const gl = this._gl;
+        if (!gl?.isValid) return;
+        const table = gl.node.scene?.getComponentInChildren(TableController) ?? null;
+        if (mode === 'holes' && table) {
+            const count = Math.random() < 0.5 ? 2 : 3;
+            const holeW = 108;
+            const holes: GapInfo[] = TableController.randomEdgeHoles(table.tableWidth, table.tableHeight, count);
+            table.gaps = holes;
+            table.gapWidth = holeW;
+            gl.gaps = holes;
+            gl.gapWidth = holeW;
+            table.drawTable();
+            DvdBackdrop.setActive(false);
+        } else {
+            if (table) {
+                table.gaps = [];
+                table.gapWidth = 0;
+                gl.gaps = [];
+                gl.gapWidth = 0;
+                table.drawTable();
+            } else {
+                gl.gaps = [];
+                gl.gapWidth = 0;
+            }
+            DvdBackdrop.setActive(mode === 'dvd');
+        }
     }
 
     /** Beveled enamel color ring: dark outer bezel + vibrant color band + top-left specular highlight. */

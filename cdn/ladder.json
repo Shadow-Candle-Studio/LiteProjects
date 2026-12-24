@@ -2,10 +2,10 @@
     "schemaVersion": 2,
     "revision": "cdn-2026-12-15",
     "tiers": [
-        { "fromStreak": 0, "name": "Bronze",  "aiAccuracy": 0.55, "aiShotPower": 0.95, "aiDelay": 0.9, "turnSeconds": 12, "coins": 7,  "colors": 2, "memes": 2, "walls": 0, "mud": 0, "passes": 2, "maxShots": 40 },
-        { "fromStreak": 2, "name": "Silver",  "aiAccuracy": 0.7,  "aiShotPower": 1,    "aiDelay": 0.7, "turnSeconds": 11, "coins": 8,  "colors": 3, "memes": 2, "walls": 1, "mud": 1, "passes": 2, "maxShots": 40 },
-        { "fromStreak": 5, "name": "Gold",    "aiAccuracy": 0.8,  "aiShotPower": 1,    "aiDelay": 0.6, "turnSeconds": 10, "coins": 9,  "colors": 3, "memes": 3, "walls": 2, "mud": 1, "passes": 1, "maxShots": 45 },
-        { "fromStreak": 8, "name": "Diamond", "aiAccuracy": 0.88, "aiShotPower": 1.05, "aiDelay": 0.5, "turnSeconds": 9,  "coins": 10, "colors": 4, "memes": 3, "walls": 3, "mud": 2, "passes": 1, "maxShots": 50 }
+        { "fromStreak": 0, "name": "Bronze",  "aiAccuracy": 0.55, "aiShotPower": 0.95, "aiDelay": 0.9, "turnSeconds": 12, "coins": 7,  "colors": 2, "memes": 2, "walls": 0, "mud": 0, "passes": 2, "maxShots": 40, "dvd": false },
+        { "fromStreak": 2, "name": "Silver",  "aiAccuracy": 0.7,  "aiShotPower": 1,    "aiDelay": 0.7, "turnSeconds": 11, "coins": 8,  "colors": 3, "memes": 2, "walls": 1, "mud": 1, "passes": 2, "maxShots": 40, "dvd": false },
+        { "fromStreak": 5, "name": "Gold",    "aiAccuracy": 0.8,  "aiShotPower": 1,    "aiDelay": 0.6, "turnSeconds": 10, "coins": 9,  "colors": 3, "memes": 3, "walls": 2, "mud": 1, "passes": 1, "maxShots": 45, "dvd": false },
+        { "fromStreak": 8, "name": "Diamond", "aiAccuracy": 0.88, "aiShotPower": 1.05, "aiDelay": 0.5, "turnSeconds": 9,  "coins": 10, "colors": 4, "memes": 3, "walls": 3, "mud": 2, "passes": 1, "maxShots": 50, "dvd": false }
     ],
     "memePool": ["1", "2", "5", "8"],
     "rewards": { "pullEveryNWins": 1, "milestones": [3, 5, 10, 20] },
