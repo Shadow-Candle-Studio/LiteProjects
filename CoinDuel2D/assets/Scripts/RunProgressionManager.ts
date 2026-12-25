@@ -17,6 +17,7 @@ export class RunProgressionManager extends Component {
 
     private _aura: Node | null = null;
     private _auraEnabled = false;
+    private _lastNearTop = false;
     private _bobTime = 0;
 
     public beginRun(_baseAim: number): void {
@@ -85,7 +86,17 @@ export class RunProgressionManager extends Component {
         const ut = shooter.getComponent(UITransform);
         const r = ut && ut.width > 0 ? Math.min(ut.width, ut.height) / 2 : 24;
         const bob = Math.sin(this._bobTime * 7) * 5;
-        this._aura.setPosition(shooter.position.x, shooter.position.y + r + 26 + bob, 0);
+        // Flip below the coin when near the top rail so "YOU" never overlaps top HUD banners.
+        const nearTop = shooter.position.y > 195;
+        if (nearTop !== this._lastNearTop) {
+            this._lastNearTop = nearTop;
+            this._paintAura(this._aura.getComponent(Graphics), nearTop);
+        }
+        this._aura.setPosition(
+            shooter.position.x,
+            nearTop ? shooter.position.y - r - 26 - bob : shooter.position.y + r + 26 + bob,
+            0,
+        );
         if (this._aura.parent) {
             this._aura.setSiblingIndex(this._aura.parent.children.length - 1);
         }
@@ -106,34 +117,46 @@ export class RunProgressionManager extends Component {
         return null;
     }
 
-    /** Bobbing hand-drawn green crayon "YOU" indicator matching Ladder Mode. */
-    private _ensureAura(parent: Node): Node {
-        if (this._aura?.isValid) return this._aura;
-        const node = new Node('RunAura');
-        node.layer = parent.layer;
-        parent.addChild(node);
+    private _paintAura(g: Graphics | null, nearTop: boolean): void {
+        if (!g?.isValid) return;
         const w = 78;
         const h = 26;
-        node.addComponent(UITransform).setContentSize(88, 34);
-        node.angle = 2.5;
-
-        const g = node.addComponent(Graphics);
+        g.clear();
         SketchDraw.box(g, -w / 2, -h / 2 + 2, w, h, SKETCH_GREEN, 71, {
             paperBase: false,
             scribbleDensity: 6,
             inkWidth: 2.0,
             wobble: 1.8,
         });
-        // Hand-drawn downward pointer triangle
         g.fillColor = SKETCH_GREEN;
-        g.moveTo(-6, -h / 2 + 2);
-        g.lineTo(6, -h / 2 + 2);
-        g.lineTo(0, -h / 2 - 8);
+        if (nearTop) {
+            g.moveTo(-6, h / 2 + 2);
+            g.lineTo(6, h / 2 + 2);
+            g.lineTo(0, h / 2 + 12);
+        } else {
+            g.moveTo(-6, -h / 2 + 2);
+            g.lineTo(6, -h / 2 + 2);
+            g.lineTo(0, -h / 2 - 8);
+        }
         g.close();
         g.fill();
         g.strokeColor = SKETCH_INK;
         g.lineWidth = 2;
         g.stroke();
+    }
+
+    /** Bobbing hand-drawn green crayon "YOU" indicator matching Ladder Mode. */
+    private _ensureAura(parent: Node): Node {
+        if (this._aura?.isValid) return this._aura;
+        const node = new Node('RunAura');
+        node.layer = parent.layer;
+        parent.addChild(node);
+        node.addComponent(UITransform).setContentSize(88, 34);
+        node.angle = 2.5;
+
+        const g = node.addComponent(Graphics);
+        this._lastNearTop = false;
+        this._paintAura(g, false);
 
         const txtNode = new Node('Label');
         txtNode.layer = node.layer;

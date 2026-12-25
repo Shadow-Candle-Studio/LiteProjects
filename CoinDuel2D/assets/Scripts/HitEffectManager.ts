@@ -555,7 +555,7 @@ export class HitEffectManager extends Component {
             const dx = origPos.x - pos.x;
             const dy = origPos.y - pos.y;
             const dh = defaultOrthoHeight - camComp.orthoHeight;
-            this.isCameraAtRest = (dx * dx + dy * dy <= 0.1 && Math.abs(dh) <= 0.1);
+            this.isCameraAtRest = (dx * dx + dy * dy <= 4.0 && Math.abs(dh) <= 2.0);
         } else {
             this.isCameraAtRest = false;
         }

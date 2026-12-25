@@ -251,6 +251,8 @@ export class CoinController extends Component {
 
     public set allowedOperation(allowed: boolean) {
         this._allowedOperation = allowed;
+        const pad = this.node?.isValid ? this.node.getChildByName('TouchHitPad') : null;
+        if (pad?.isValid) pad.active = allowed;
     }
 
     /** 外部注入 GameLogic 引用 */
@@ -371,6 +373,17 @@ export class CoinController extends Component {
 
         // 节点触摸事件（TOUCH_START/MOVE/END 在同一节点上，Touch 会 capture 后续事件到同一节点）
         this.node.on(Node.EventType.TOUCH_START, this._onPointerDown, this);
+        // Generous 92×92 invisible touch pad so small 48×48 coins are effortless to grab on phone & desktop
+        let pad = this.node.getChildByName('TouchHitPad');
+        if (!pad) {
+            pad = new Node('TouchHitPad');
+            pad.layer = this.node.layer;
+            this.node.addChild(pad);
+            pad.addComponent(UITransform).setContentSize(92, 92);
+        }
+        pad.off(Node.EventType.TOUCH_START, this._onPadPointerDown, this);
+        pad.on(Node.EventType.TOUCH_START, this._onPadPointerDown, this);
+        pad.active = this._allowedOperation;
         game.on(Game.EVENT_HIDE, this._onAppHide, this);
         CoinController._live.add(this);
         this._setupVisualPolish();
@@ -412,13 +425,14 @@ export class CoinController extends Component {
             this.node.addChild(sh);
             sh.setSiblingIndex(1);
             sh.setPosition(4, -depth - 4, 0);
-            sh.addComponent(UITransform).setContentSize(r * 2.5, r * 2.5);
+            sh.addComponent(UITransform).setContentSize(r * 2.8, r * 2.8);
             const g = sh.addComponent(Graphics);
-            g.fillColor = new Color(3, 9, 7, 50);
-            g.ellipse(0, 0, r * 1.1, r * 0.96);
+            // Deeper grounded drop shadow so coins pop cleanly over both bright & dark photo backgrounds
+            g.fillColor = new Color(10, 12, 16, 90);
+            g.ellipse(0, 0, r * 1.18, r * 1.04);
             g.fill();
-            g.fillColor = new Color(2, 7, 5, 82);
-            g.ellipse(0, 1, r * 0.96, r * 0.85);
+            g.fillColor = new Color(8, 10, 14, 145);
+            g.ellipse(0, 1, r * 1.0, r * 0.88);
             g.fill();
             this._shadowNode = sh;
         }
@@ -468,9 +482,14 @@ export class CoinController extends Component {
             gl.setPosition(0, 0, 0);
             gl.addComponent(UITransform).setContentSize(r * 2.1, r * 2.1);
             const g = gl.addComponent(Graphics);
+            // Subtle warm cream contrast rim so tokens pop sharply even on dark hair edges
+            g.strokeColor = new Color(255, 250, 236, 175);
+            g.lineWidth = 2.4;
+            g.circle(0, 0, r * 1.02);
+            g.stroke();
             // Crisp thin outer bevel
-            g.strokeColor = new Color(14, 18, 26, 155);
-            g.lineWidth = 2;
+            g.strokeColor = new Color(14, 18, 26, 190);
+            g.lineWidth = 2.2;
             g.circle(0, 0, r * 0.96);
             g.stroke();
             // Subtle warm top-left specular arc
@@ -560,9 +579,15 @@ export class CoinController extends Component {
         if (this._isDragging) this.cancelDrag();
     }
 
+    protected onDisable(): void {
+        if (this._isDragging) this.cancelDrag();
+    }
+
     onDestroy() {
         game.off(Game.EVENT_HIDE, this._onAppHide, this);
         CoinController._live.delete(this);
+        const pad = this.node.getChildByName('TouchHitPad');
+        pad?.off(Node.EventType.TOUCH_START, this._onPadPointerDown, this);
         // 若销毁时正在拖拽，释放全局锁，避免下一关所有硬币都拖不动
         if (this._isDragging) {
             this._isDragging = false;
@@ -663,6 +688,12 @@ export class CoinController extends Component {
         }
     }
 
+    private _onPadPointerDown(event: EventTouch): void {
+        if (!this._allowedOperation) return;
+        event.propagationStopped = true;
+        this._onPointerDown(event);
+    }
+
     private _onPointerDown(event: EventTouch): void {
         if (this._gameLogic?.inputLocked) return;
         // 天梯：只有玩家自己的发射硬币、且轮到自己时可拖。不能走下面的
@@ -759,18 +790,26 @@ export class CoinController extends Component {
         // （失败后由 TutorialManager 重新指回目标）
         this._gameLogic?.tutorialManager?.hideTargetGuide();
 
-        // 冻结物理，防止拖拽期间受物理影响
+        // 冻结物理，防止拖拽期间受物理影响（先清零速度，避免被 DVD 轻推后拖不动或漂移）
         if (this._rigidBody) {
+            this._rigidBody.linearVelocity = new Vec2(0, 0);
+            this._rigidBody.angularVelocity = 0;
             this._rigidBody.type = ERigidBody2DType.Static;
         }
 
         // 标记全局拖拽锁定（防止其他硬币同时进入拖拽状态）
         CoinController._anyDragging = true;
 
-        // 在当前硬币节点注册 Touch 事件（Cocos Creator 保证 TOUCH_MOVE/END 始终派发给同一节点）
+        // 在当前硬币节点及 TouchHitPad 注册 Touch 事件（Cocos Creator 保证 TOUCH_MOVE/END 派发给捕获节点）
         this.node.on(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
         this.node.on(Node.EventType.TOUCH_END, this._onPointerUp, this);
         this.node.on(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
+        const pad = this.node.getChildByName('TouchHitPad');
+        if (pad?.isValid) {
+            pad.on(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
+            pad.on(Node.EventType.TOUCH_END, this._onPointerUp, this);
+            pad.on(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
+        }
         this._eventRegistered = true;
     }
 
@@ -782,6 +821,12 @@ export class CoinController extends Component {
         this.node.off(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
         this.node.off(Node.EventType.TOUCH_END, this._onPointerUp, this);
         this.node.off(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
+        const pad = this.node.getChildByName('TouchHitPad');
+        if (pad?.isValid) {
+            pad.off(Node.EventType.TOUCH_MOVE, this._onTouchMove, this);
+            pad.off(Node.EventType.TOUCH_END, this._onPointerUp, this);
+            pad.off(Node.EventType.TOUCH_CANCEL, this._onPointerUp, this);
+        }
     }
 
     private _onTouchMove(event: EventTouch): void {

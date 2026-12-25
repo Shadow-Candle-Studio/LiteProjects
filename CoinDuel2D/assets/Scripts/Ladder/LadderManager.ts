@@ -132,6 +132,8 @@ export class LadderManager extends Component {
     private _streak = 0;
 
     private _hudRoot: Node | null = null;
+    private _cornerBadge: Node | null = null;
+    private _cornerMetaLabel: Label | null = null;
     private _scoreLabel: Label | null = null;
     private _statusLabel: Label | null = null;
     private _tierLabel: Label | null = null;
@@ -243,6 +245,7 @@ export class LadderManager extends Component {
 
     public setHudVisible(visible: boolean): void {
         if (this._hudRoot?.isValid) this._hudRoot.active = visible;
+        if (this._cornerBadge?.isValid) this._cornerBadge.active = visible;
         if (this._passBtn?.isValid) this._passBtn.active = visible;
         if (this._demoBtn?.isValid) this._demoBtn.active = visible;
     }
@@ -1075,42 +1078,70 @@ export class LadderManager extends Component {
         root.layer = uiCanvas.layer;
         uiCanvas.addChild(root);
         root.setSiblingIndex(below);
-        const hudW = 440;
-        const hudH = 98;
+        const hudW = 348;
+        const hudH = 82;
         root.addComponent(UITransform).setContentSize(hudW, hudH);
         const widget = root.addComponent(Widget);
         widget.isAlignTop = true;
         widget.isAbsoluteTop = true;
-        widget.top = 10 + HudSafeArea.insets().top;
+        widget.top = 14 + HudSafeArea.insets().top;
         widget.isAlignHorizontalCenter = true;
         widget.horizontalCenter = 0;
         widget.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
         widget.updateAlignment();
 
-        // Kid-drawn sketchbook paper HUD card with wobbly double-pencil outline & gentle crooked tilt
-        root.angle = -1.1;
+        // Clean airy top-center banner: BIG Score + BIG Turn Timer + Progress Bar
+        root.angle = -0.8;
         const bg = root.addComponent(Graphics);
         SketchDraw.box(bg, -hudW / 2, -hudH / 2, hudW, hudH, SKETCH_YELLOW, 31, {
             paperBase: true,
             scribbleDensity: 13,
             inkWidth: 2.8,
-            wobble: 2.8,
+            wobble: 2.4,
         });
 
         // Duolingo-style horizontal progress bar drawn in crayon
         const barNode = new Node('DuoProgressBar');
         barNode.layer = root.layer;
         root.addChild(barNode);
-        barNode.setPosition(0, -30, 0);
-        barNode.angle = 0.6;
-        barNode.addComponent(UITransform).setContentSize(368, 22);
+        barNode.setPosition(0, -27, 0);
+        barNode.angle = 0.5;
+        barNode.addComponent(UITransform).setContentSize(296, 18);
         this._progressGfx = barNode.addComponent(Graphics);
-        this._progressLbl = this._makeLabel(barNode, 0, 0, 160, 13, SKETCH_INK);
+        this._progressLbl = this._makeLabel(barNode, 0, 0, 150, 12, SKETCH_INK);
 
         this._hudRoot = root;
-        this._tierLabel = this._makeLabel(root, 0, 34, hudW - 24, 14, new Color(84, 72, 62, 235));
-        this._scoreLabel = this._makeLabel(root, 0, 12, hudW - 24, 22, SKETCH_INK);
-        this._statusLabel = this._makeLabel(root, 0, -10, hudW - 24, 15, new Color(58, 52, 46, 235));
+        this._scoreLabel = this._makeLabel(root, 0, 20, hudW - 22, 24, SKETCH_INK);
+        this._statusLabel = this._makeLabel(root, 0, -4, hudW - 22, 17, SKETCH_INK);
+
+        // Tuck secondary stats (Rank / Tier / Coins Left) into a compact top-left corner badge next to "?"
+        const corner = new Node('Ladder_CornerMeta');
+        corner.layer = uiCanvas.layer;
+        uiCanvas.addChild(corner);
+        corner.setSiblingIndex(below);
+        const cw = 196;
+        const ch = 48;
+        corner.addComponent(UITransform).setContentSize(cw, ch);
+        const cWgt = corner.addComponent(Widget);
+        cWgt.isAlignTop = true;
+        cWgt.isAbsoluteTop = true;
+        cWgt.top = 16 + HudSafeArea.insets().top;
+        cWgt.isAlignLeft = true;
+        cWgt.isAbsoluteLeft = true;
+        cWgt.left = 78 + HudSafeArea.insets().left;
+        cWgt.alignMode = Widget.AlignMode.ON_WINDOW_RESIZE;
+        cWgt.updateAlignment();
+        corner.angle = 1.4;
+        const cg = corner.addComponent(Graphics);
+        SketchDraw.box(cg, -cw / 2, -ch / 2, cw, ch, SKETCH_PAPER, 39, {
+            paperBase: true,
+            scribbleDensity: 16,
+            inkWidth: 2.2,
+            wobble: 1.8,
+        });
+        this._tierLabel = this._makeLabel(corner, 0, 9, cw - 14, 13, SKETCH_INK);
+        this._cornerMetaLabel = this._makeLabel(corner, 0, -10, cw - 14, 12, new Color(72, 62, 54, 240));
+        this._cornerBadge = corner;
 
         this._buildPassButton(uiCanvas, below);
         this._buildDemoButton(uiCanvas, below);
@@ -1123,8 +1154,8 @@ export class LadderManager extends Component {
         const g = this._progressGfx;
         if (!g?.isValid) return;
 
-        const barW = 360;
-        const barH = 18;
+        const barW = 288;
+        const barH = 15;
         const total = Math.max(1, this._totalTargets);
         const remainingTargets = Math.max(0, this._liveCoins().length - 1);
         const cleared = Math.max(0, total - remainingTargets);
@@ -1188,27 +1219,38 @@ export class LadderManager extends Component {
         const isYou = this._state === 'player';
         const r = gl.coinRadius;
         const bob = Math.sin(this._selfBobTime * 7) * 5;
+        const nearTop = shooter.position.y > (gl.tableHeight / 2 - gl.wallThickness - 82);
         this._selfMarker.active = true;
         this._selfMarker.setSiblingIndex(gl.coinGroup.children.length - 1);
-        this._selfMarker.setPosition(shooter.position.x, shooter.position.y + r + 26 + bob, 0);
+        this._selfMarker.setPosition(
+            shooter.position.x,
+            nearTop ? shooter.position.y - r - 26 - bob : shooter.position.y + r + 26 + bob,
+            0,
+        );
 
         if (this._selfMarkerBg?.isValid) {
             const g = this._selfMarkerBg;
             const w = isYou ? 78 : 58;
             const h = 26;
             g.clear();
-            this._selfMarker.angle = isYou ? 2.5 : -2.5;
+            this._selfMarker.angle = isYou ? 2.0 : -2.0;
             SketchDraw.box(g, -w / 2, -h / 2 + 2, w, h, isYou ? SKETCH_GREEN : SKETCH_RED, isYou ? 71 : 72, {
                 paperBase: false,
                 scribbleDensity: 6,
                 inkWidth: 2.0,
                 wobble: 1.8,
             });
-            // Hand-drawn downward pointer triangle
+            // Hand-drawn pointer triangle (points down normally, or up when flipped below top-edge coins)
             g.fillColor = isYou ? SKETCH_GREEN : SKETCH_RED;
-            g.moveTo(-6, -h / 2 + 2);
-            g.lineTo(6, -h / 2 + 2);
-            g.lineTo(0, -h / 2 - 8);
+            if (nearTop) {
+                g.moveTo(-6, h / 2 + 2);
+                g.lineTo(6, h / 2 + 2);
+                g.lineTo(0, h / 2 + 12);
+            } else {
+                g.moveTo(-6, -h / 2 + 2);
+                g.lineTo(6, -h / 2 + 2);
+                g.lineTo(0, -h / 2 - 8);
+            }
             g.close();
             g.fill();
             g.strokeColor = SKETCH_INK;
@@ -1342,6 +1384,7 @@ export class LadderManager extends Component {
 
         if (this._demoStep > 0) {
             if (this._tierLabel) this._tierLabel.string = LadderContent.t('ladder_demo_tag', { n: this._demoStep, total: 3 });
+            if (this._cornerMetaLabel) this._cornerMetaLabel.string = 'EXAMPLE';
             const key = this._demoStep === 1 ? 'ladder_demo_1' : this._demoStep === 2 ? 'ladder_demo_foul' : 'ladder_demo_2';
             const title = LadderContent.t(key);
             if (title !== this._lastScoreText) {
@@ -1352,7 +1395,7 @@ export class LadderManager extends Component {
             if (sub !== this._lastStatusText) {
                 this._lastStatusText = sub;
                 this._statusLabel.string = sub;
-                this._statusLabel.color = new Color(255, 255, 255, 235);
+                this._statusLabel.color = SKETCH_INK;
                 this._lastLowTime = false;
             }
             return;
@@ -1377,9 +1420,14 @@ export class LadderManager extends Component {
         const turn = this._currentSide === 'player' ? LadderContent.t('ladder_your_turn') : LadderContent.t('ladder_ai_turn');
         const time = Math.max(0, this._timeLeft);
         const left = this._maxShots - this._shots;
+        const coinsText = LadderContent.t('ladder_coins_left', { n: this._liveCoins().length });
         const shots = left <= 10 ? ` · ${LadderContent.t('ladder_shots_left', { n: left })}` : '';
-        const coins = ` · ${LadderContent.t('ladder_coins_left', { n: this._liveCoins().length })}`;
-        const statusText = `${turn} · ${time.toFixed(1)}s${coins}${shots}`;
+        if (this._cornerMetaLabel) {
+            const metaText = `${coinsText}${shots}`;
+            if (this._cornerMetaLabel.string !== metaText) this._cornerMetaLabel.string = metaText;
+        }
+        // Keep center status line crisp & scannable mid-shot: Turn + Timer only!
+        const statusText = `${turn} · ${time.toFixed(1)}s`;
         if (statusText !== this._lastStatusText) {
             this._lastStatusText = statusText;
             this._statusLabel.string = statusText;
@@ -1387,7 +1435,7 @@ export class LadderManager extends Component {
         const low = time <= 3;
         if (low !== this._lastLowTime) {
             this._lastLowTime = low;
-            this._statusLabel.color = low ? new Color(255, 120, 110, 255) : new Color(255, 255, 255, 235);
+            this._statusLabel.color = low ? new Color(204, 44, 38, 255) : SKETCH_INK;
         }
     }
 
@@ -1396,6 +1444,7 @@ export class LadderManager extends Component {
         game.off(Game.EVENT_SHOW, this._onAppShow, this);
         this.unscheduleAllCallbacks();
         if (this._hudRoot?.isValid) this._hudRoot.destroy();
+        if (this._cornerBadge?.isValid) this._cornerBadge.destroy();
         if (this._passBtn?.isValid) this._passBtn.destroy();
         if (this._demoBtn?.isValid) this._demoBtn.destroy();
         if (this._selfMarker?.isValid) this._selfMarker.destroy();

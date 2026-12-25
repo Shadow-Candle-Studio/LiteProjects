@@ -1661,9 +1661,9 @@ export class GameLogic extends Component {
         const nodeA = a.node;
         const nodeB = b.node;
 
-        // 天梯：记录任意两枚硬币的接触（不只限当前发射硬币），
-        // 这样「发射红 A → 打中红 B → B 又碰到蓝 C」这种间接碰到对方颜色也能判定犯规。
-        if (this.ladder?.onCoinContact
+        // 天梯：仅在物理发射飞行阶段记录硬币接触（避免待机时 DVD 轻推误记为犯规接触）
+        if (this.currentPhase === GamePhase.ANIMATING
+            && this.ladder?.onCoinContact
             && nodeA.getComponent(CoinController)
             && nodeB.getComponent(CoinController)) {
             this.ladder.onCoinContact(nodeA, nodeB);
@@ -3249,7 +3249,7 @@ export class GameLogic extends Component {
         this.onGameWin?.(duration);
     }
 
-    /** 命中 1 枚硬币后的连击延续流程（延迟到摄像机还原后才启用操作） */
+    /** 命中 1 枚硬币后的连击延续流程（立即启用下一发锁定硬币，不再因摄像机微小漂移卡死拖拽） */
     private _continueWithLockedCoin(): void {
         this._restoreSpeed();
         // The opening is over: authored start locks no longer apply.
@@ -3258,19 +3258,17 @@ export class GameLogic extends Component {
             if (c) c.openingLocked = false;
         }
 
-        // 先禁用所有硬币
-        for (const coin of this.coinGroup.children) {
-            const ctrl = coin.getComponent(CoinController);
-            if (ctrl) {
-                ctrl.allowedOperation = false;
-                ctrl.showIndicator(false);
-            }
-        }
-
-        // 等待摄像机还原后启用操作
-        this._pendingLockedCoin = this._lockedCoin;
-        console.log('[Game] _continueWithLockedCoin, pending:', this._pendingLockedCoin?.name, 'cameraAtRest:', this.hitEffectManager?.isCameraAtRest);
+        const next = this._lockedCoin;
+        this._pendingLockedCoin = null;
         this.currentPhase = GamePhase.WAITING_PLAYER;
+
+        if (next?.isValid && next.active) {
+            this.setOnlyCoinInteractive(next);
+            this._run?.attachAura(this.coinGroup, next);
+            this._captureShot();
+        } else {
+            this.waitingPlayerOperation();
+        }
     }
 
     /** 待摄像机还原后启用的锁定硬币 */
@@ -3397,8 +3395,13 @@ export class GameLogic extends Component {
             this._captureShot();
         } else {
             this._setCoinsInteraction(true);
-            this._captureShot();
             const shooter = this._run?.findShooter(this.coinGroup) ?? null;
+            if (shooter) {
+                // Match Ladder Mode: lock interaction strictly to the single coin marked "YOU".
+                this._lockedCoin = shooter;
+                this.setOnlyCoinInteractive(shooter);
+            }
+            this._captureShot();
             this._run?.attachAura(this.coinGroup, shooter);
             this._worldStats?.ensure(this.coinGroup, this.tableHeight);
             this._worldStats?.sync(this._combo, this.countCoins());

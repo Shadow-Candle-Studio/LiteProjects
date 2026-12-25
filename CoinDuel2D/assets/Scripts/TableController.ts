@@ -298,15 +298,28 @@ export class TableController extends Component {
             return seed / 233280;
         };
 
-        g.lineWidth = 1.1;
-        g.strokeColor = new Color(68, 58, 48, 34);
+        // Soft light under-stroke + crisp warm-charcoal grid lines so grid stays clear over both light & dark hair areas
+        g.lineWidth = 2.6;
+        g.strokeColor = new Color(255, 252, 244, 72);
         for (let c = 1; c < cols; c++) {
             const x = -hw + c * cellW;
-            SketchDraw.line(g, x, -hh + 4, x, hh - 4, rand, 1.8, 2);
+            SketchDraw.line(g, x, -hh + 4, x, hh - 4, rand, 1.4, 2);
         }
         for (let r = 1; r < rows; r++) {
             const y = hh - r * cellH;
-            SketchDraw.line(g, -hw + 4, y, hw - 4, y, rand, 1.8, 2);
+            SketchDraw.line(g, -hw + 4, y, hw - 4, y, rand, 1.4, 2);
+        }
+        g.stroke();
+
+        g.lineWidth = 1.6;
+        g.strokeColor = new Color(42, 34, 28, 92);
+        for (let c = 1; c < cols; c++) {
+            const x = -hw + c * cellW;
+            SketchDraw.line(g, x, -hh + 4, x, hh - 4, rand, 1.6, 2);
+        }
+        for (let r = 1; r < rows; r++) {
+            const y = hh - r * cellH;
+            SketchDraw.line(g, -hw + 4, y, hw - 4, y, rand, 1.6, 2);
         }
         g.stroke();
 
@@ -361,25 +374,28 @@ export class TableController extends Component {
         const hh = innerH / 2;
         const cellW = innerW / cols;
         const cellH = innerH / rows;
-        const labelColor = new Color(36, 48, 66, 170);
+        const labelColor = new Color(34, 28, 24, 245);
 
         const makeTick = (text: string, x: number, y: number) => {
             const n = new Node(`Coord_${text}`);
             n.layer = dressNode.layer;
             this._gridLabelsNode!.addChild(n);
             n.setPosition(x, y, 0);
-            n.addComponent(UITransform).setContentSize(24, 18);
+            n.addComponent(UITransform).setContentSize(26, 20);
             const lbl = n.addComponent(Label);
             lbl.useSystemFont = true;
             lbl.fontFamily = 'Comic Sans MS, Chalkboard SE, Arial';
-            lbl.fontSize = 14;
-            lbl.lineHeight = 16;
+            lbl.fontSize = 15;
+            lbl.lineHeight = 18;
             lbl.isBold = true;
+            lbl.enableOutline = true;
+            lbl.outlineColor = new Color(255, 252, 244, 240);
+            lbl.outlineWidth = 3;
             lbl.horizontalAlign = Label.HorizontalAlign.CENTER;
             lbl.verticalAlign = Label.VerticalAlign.CENTER;
             lbl.color = labelColor;
             lbl.string = text;
-            n.angle = ((text.charCodeAt(0) % 5) - 2) * 2.5;
+            n.angle = ((text.charCodeAt(0) % 5) - 2) * 2.0;
         };
 
         for (let c = 0; c < cols; c++) {

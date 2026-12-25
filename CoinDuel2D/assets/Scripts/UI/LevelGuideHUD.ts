@@ -66,9 +66,9 @@ export class LevelGuideHUD extends Component {
         const s = 48;
         btn.addComponent(UITransform).setContentSize(s, s);
         const widget = btn.addComponent(Widget);
-        widget.isAlignTop = true;
-        widget.isAbsoluteTop = true;
-        widget.top = 18 + HudSafeArea.insets().top;
+        widget.isAlignBottom = true;
+        widget.isAbsoluteBottom = true;
+        widget.bottom = 18 + HudSafeArea.insets().bottom;
         widget.isAlignLeft = true;
         widget.isAbsoluteLeft = true;
         widget.left = 20 + HudSafeArea.insets().left;

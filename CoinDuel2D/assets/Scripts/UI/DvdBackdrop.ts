@@ -53,6 +53,7 @@ export class DvdBackdrop extends Component {
     private _cornerPosY: number = 0;
     private _pushCooldown = new Map<Node, number>();
     private _pushPulse: number = 0;
+    private _deflectedShotCoin: Node | null = null;
 
     private static readonly LOGO_W = 148;
     private static readonly LOGO_H = 74;
@@ -351,9 +352,19 @@ export class DvdBackdrop extends Component {
             }
         }
 
-        if (!waiting) {
-            // Shot already hit a coin, or settling, or ended -> hands off! Never interrupt a win.
-            if (!activeShot?.isValid || gl.coinHitCount > 0 || gl.ladderHitCoins.length > 0) {
+        if (waiting) {
+            this._deflectedShotCoin = null;
+        } else {
+            // Shot already hit a coin, or already deflected once this shot -> hands off!
+            // Prevents DVD from repeatedly kicking a slowing coin and trapping the game in ANIMATING.
+            if (!activeShot?.isValid || activeShot === this._deflectedShotCoin
+                || gl.coinHitCount > 0 || gl.ladderHitCoins.length > 0) {
+                return;
+            }
+            const shotRb = activeShot.getComponent(RigidBody2D);
+            if (!shotRb) return;
+            const sv = shotRb.linearVelocity;
+            if (Math.hypot(sv.x, sv.y) < 3.0) {
                 return;
             }
         }
@@ -391,14 +402,16 @@ export class DvdBackdrop extends Component {
             const pushY = dirY * 0.72 + (dy / dist) * 0.28;
             const pLen = Math.max(0.001, Math.hypot(pushX, pushY));
             const mass = Math.max(0.01, rb.getMass());
-            // Waiting: smooth relocation shove; Mid-flight: crisp trajectory deflection!
-            const shoveSpeed = waiting ? 260 : 340;
+            // Waiting: gentle relocation nudge so the coin remains easy to grab & drag.
+            // Mid-flight: crisp one-time trajectory deflection!
+            const shoveSpeed = waiting ? 135 : 300;
             rb.applyLinearImpulseToCenter(
                 new Vec2((pushX / pLen) * shoveSpeed * mass, (pushY / pLen) * shoveSpeed * mass),
                 true,
             );
 
-            this._pushCooldown.set(coin, waiting ? 0.35 : 0.45);
+            if (!waiting) this._deflectedShotCoin = coin;
+            this._pushCooldown.set(coin, waiting ? 1.15 : 0.8);
             this._pushPulse = 1.0;
             Haptics.tap();
             SoundManager.instance?.playCollisionWall();

@@ -522,11 +522,16 @@ export class MemeChainLink extends Component {
             g.stroke();
         }
 
-        // 3. Floating "CHAIN ×N!" / "FULL CLEAR!!" badge on the best ready cluster
+        // 3. Floating "CHAIN ×N!" / "FULL CLEAR!!" badge clamped cleanly inside the table bounds
         if (this._readyBadge?.isValid && this._readyLabel?.isValid) {
             if (bestChainCount >= 2) {
+                const gl = this._gl;
+                const maxX = gl ? Math.max(80, gl.tableWidth / 2 - gl.wallThickness - 78) : 480;
+                const maxY = gl ? Math.max(40, gl.tableHeight / 2 - gl.wallThickness - 28) : 240;
+                const bx = Math.max(-maxX, Math.min(maxX, bestBadgeX));
+                const by = Math.max(-maxY, Math.min(maxY, bestBadgeY + Math.sin(this._pulseTime * 5) * 3));
                 this._readyBadge.active = true;
-                this._readyBadge.setPosition(bestBadgeX, bestBadgeY + Math.sin(this._pulseTime * 5) * 3, 0);
+                this._readyBadge.setPosition(bx, by, 0);
                 const s = 0.96 + pulse * 0.08;
                 this._readyBadge.setScale(s, s, 1);
                 this._readyLabel.string = bestChainCount >= list.length

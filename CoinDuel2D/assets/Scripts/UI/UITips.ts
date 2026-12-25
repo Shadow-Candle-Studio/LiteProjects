@@ -41,8 +41,10 @@ export class UITips extends Component {
         const visH = vis && Number.isFinite(vis.height) && vis.height > 0 ? vis.height : 720;
         const isNarrowPortrait = visW < visH && visW < 900;
 
-        const bannerW = Math.min(768, Math.max(320, Math.round(visW - 120)));
-        const bannerH = isNarrowPortrait ? 96 : 78;
+        // Leave clear horizontal margin for top-left Level/Score HUD and top-right Back/Music/Vibrate buttons.
+        const sideReserve = isNarrowPortrait ? 220 : 480;
+        const bannerW = Math.min(560, Math.max(240, Math.round(visW - sideReserve)));
+        const bannerH = isNarrowPortrait ? 88 : 70;
         const padX = 28;
         const padY = 10;
         const textW = Math.max(240, bannerW - padX * 2);
