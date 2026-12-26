@@ -123,10 +123,8 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
         tutorial: {
             introKey: 'tutorial_l1_intro',
             drags: [
-                // After a successful hit the struck coin becomes the next shooter,
-                // so guided drags always chain target -> next target.
-                { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1, powerFeedback: true },
-                { hintKey: 'tutorial_l1_drag_b', source: 1, target: 2, final: true, powerFeedback: true },
+                // 3-second instant Chain Strike hook: 1 flick shatters all 3 clustered Doges!
+                { hintKey: 'tutorial_l1_drag_a', source: 0, target: 1, final: true, powerFeedback: true },
             ],
         },
     },
@@ -139,11 +137,8 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
         tutorial: {
             introKey: 'tutorial_l2_intro',
             drags: [
-                // Top lane stays clear of the centre blocker and the mud patch.
-                { hintKey: 'tutorial_l2_drag_a', source: 0, target: 1 },
-                // Down the right side, then across the bottom to the last coin.
-                { hintKey: 'tutorial_l2_drag_b', source: 1, target: 3 },
-                { hintKey: 'tutorial_l2_drag_c', source: 3, target: 2, final: true },
+                // Hit the top-left Pepe to trigger a 3-coin Row Rect Chain Strike across the top!
+                { hintKey: 'tutorial_l2_drag_a', source: 0, target: 1, final: true },
             ],
         },
     },
@@ -156,10 +151,7 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
         tutorial: {
             introKey: 'tutorial_l3_intro',
             drags: [
-                { hintKey: 'tutorial_l3_drag_a', source: 0, target: 2 },
-                { hintKey: 'tutorial_l3_drag_b', source: 2, target: 3 },
-                { hintKey: 'tutorial_l3_drag_c', source: 3, target: 4 },
-                { hintKey: 'tutorial_l3_drag_d', source: 4, target: 1, final: true },
+                { hintKey: 'tutorial_l3_drag_a', source: 0, target: 1, final: true },
             ],
         },
     },
@@ -167,18 +159,13 @@ export const CAMPAIGN_STAGES: CampaignStageConfig[] = [
         id: 4,
         file: '4.json',
         nameKey: 'stage_4_name',
-        // The runner wins when one coin remains, so the finale is a clear-all
-        // over a hazard-heavy board rather than a new rule.
         win: { type: 'CLEAR_ALL', value: 4 },
         stars: { two: 5, three: 9 },
         tutorial: {
             introKey: 'tutorial_l4_intro',
             drags: [
-                // Perimeter route: BL -> TL -> TR -> BR. It stays clear of both
-                // blockers and both mud patches, and covers every real coin.
-                { hintKey: 'tutorial_l4_drag_a', source: 2, target: 0 },
-                { hintKey: 'tutorial_l4_drag_b', source: 0, target: 1 },
-                { hintKey: 'tutorial_l4_drag_c', source: 1, target: 3, final: true },
+                // Perimeter shot into top-left Chad triggers a 4-coin Cross Chain Strike!
+                { hintKey: 'tutorial_l4_drag_a', source: 0, target: 1, final: true },
             ],
         },
     },

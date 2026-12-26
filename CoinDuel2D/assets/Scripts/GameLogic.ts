@@ -2762,7 +2762,7 @@ export class GameLogic extends Component {
                         for (const child of this.coinGroup.children) {
                             if (child.active && child.getComponent(CoinController)) coinCount++;
                         }
-                        if (this.tutorialManager?.wasLastStep() || coinCount <= 1) {
+                        if (coinCount <= 1) {
                             this.tutorialManager?.skipTutorial();
                             this._handleGameWin();
                             return;

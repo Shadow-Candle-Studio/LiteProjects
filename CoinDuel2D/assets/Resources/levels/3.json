@@ -4,10 +4,12 @@
     "height": 600,
     "wall": { "thickness": 64 },
     "coins": [
-        { "type": "coin", "class": 1, "canshot": true, "x": -250, "y": 150 },
-        { "type": "coin", "class": 1, "canshot": true, "x": -60, "y": 200 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 120, "y": 60 },
-        { "type": "coin", "class": 1, "canshot": true, "x": 250, "y": -90 },
-        { "type": "coin", "class": 1, "canshot": true, "x": -120, "y": -170 }
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_cat_huh", "x": -250, "y": -165 },
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_doge", "x": -170, "y": 130 },
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_doge", "x": -45, "y": 185 },
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_doge", "x": 80, "y": 130 },
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_pepe", "x": 25, "y": -155 },
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_pepe", "x": 165, "y": -155 },
+        { "type": "coin", "class": 1, "canshot": true, "memeId": "meme_pepe", "x": 270, "y": -110 }
     ]
 }

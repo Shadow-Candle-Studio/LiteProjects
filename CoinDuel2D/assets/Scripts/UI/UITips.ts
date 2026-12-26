@@ -1,4 +1,5 @@
-import { _decorator, Component, Label, screen, UITransform, view } from 'cc';
+import { _decorator, Component, Graphics, Label, Node, screen, Sprite, UITransform, view } from 'cc';
+import { SketchDraw, SKETCH_INK, SKETCH_YELLOW } from './SketchDraw';
 const { ccclass, property } = _decorator;
 
 @ccclass('UITips')
@@ -74,6 +75,30 @@ export class UITips extends Component {
             nodeUt.setAnchorPoint?.(0.5, 0.5);
             nodeUt.setContentSize(bannerW, bannerH);
         }
+        // Restyle the glossy teal tutorial banner into our cohesive hand-drawn crayon sketchbook pill
+        const bgSprite = this.node.getComponent(Sprite);
+        if (bgSprite) bgSprite.enabled = false;
+        this.node.angle = -0.8;
+        let sketchBg = this.node.getChildByName('SketchTipsBg');
+        if (!sketchBg) {
+            sketchBg = new Node('SketchTipsBg');
+            sketchBg.layer = this.node.layer;
+            this.node.addChild(sketchBg);
+            sketchBg.setSiblingIndex(0);
+            sketchBg.addComponent(UITransform);
+        }
+        sketchBg.getComponent(UITransform)?.setContentSize(bannerW, bannerH);
+        const g = sketchBg.getComponent(Graphics) ?? sketchBg.addComponent(Graphics);
+        g.clear();
+        SketchDraw.box(g, -bannerW / 2, -bannerH / 2, bannerW, bannerH, SKETCH_YELLOW, 901, {
+            paperBase: true,
+            scribbleDensity: 13,
+            inkWidth: 2.6,
+            wobble: 2.2,
+        });
+        SketchDraw.styleLabel(this.message, true);
+        this.message.color = SKETCH_INK;
+
         const viewportChanged = this._lastBannerW !== bannerW || this._lastBannerH !== bannerH;
         this._lastBannerW = bannerW;
         this._lastBannerH = bannerH;

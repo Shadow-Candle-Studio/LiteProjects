@@ -3,6 +3,7 @@ import { GameLogic } from './GameLogic';
 import { UIManager } from './UIManager';
 import { CoinController } from './CoinController';
 import { I18n } from './I18n';
+import { SketchDraw, SKETCH_BLUE } from './UI/SketchDraw';
 import { UITips } from './UI/UITips';
 const { ccclass, property } = _decorator;
 
@@ -751,6 +752,7 @@ export class TutorialManager extends Component {
         // shown, which also picks up a runtime language switch.
         const label = this.btnSkip.node.getComponentInChildren(Label);
         if (label) label.string = I18n.t('tutorial_skip');
+        SketchDraw.sketchifyNode(this.btnSkip.node, SKETCH_BLUE, 902, { tilt: 1.8, paperBase: false, scribbleDensity: 8 });
         this.btnSkip.node.active = true;
         // Skip sits on the bottom wall, right where the Streak/Best strip is drawn.
         this._setBoardStatsVisible(false);

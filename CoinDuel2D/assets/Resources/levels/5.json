@@ -10,8 +10,9 @@
             "type": "coin",
             "class": 1,
             "canshot": true,
-            "x": -240,
-            "y": -60
+            "memeId": "meme_doge",
+            "x": -250,
+            "y": -70
         },
         {
             "type": "coin",
@@ -28,8 +29,39 @@
             "type": "coin",
             "class": 1,
             "canshot": true,
-            "x": 230,
-            "y": 120
+            "x": 145,
+            "y": 65,
+            "memeId": "maodie_cat_01",
+            "behaviors": [
+                "FreezeBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "x": 240,
+            "y": -45,
+            "memeId": "maodie_cat_01",
+            "behaviors": [
+                "FreezeBehavior"
+            ]
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "memeId": "meme_pepe",
+            "x": -120,
+            "y": 165
+        },
+        {
+            "type": "coin",
+            "class": 1,
+            "canshot": true,
+            "memeId": "meme_pepe",
+            "x": 115,
+            "y": 165
         }
     ]
 }
